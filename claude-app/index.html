@@ -56,6 +56,17 @@ dialog label.chk{display:flex;gap:8px;align-items:center}
 .fg .w{grid-column:1/-1}
 .btns{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:8px}
 .pv{font-size:13px;padding:8px 10px;border-radius:6px;background:var(--bg);margin:6px 0;white-space:pre-wrap}
+.tip{position:fixed;z-index:55;display:none;width:280px;background:var(--bar);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:10px 12px;font-size:13px;line-height:1.45;pointer-events:none}
+.tip.on{display:block}
+.tip .tn{font-size:17px;font-weight:700;color:#1d3f8f;margin-bottom:2px}
+:root[data-theme=dark] .tip .tn{color:#9db6ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .tip .tn{color:#9db6ff}}
+.tip .tk{font-size:12px;color:var(--muted);margin-bottom:6px}
+.tip dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;margin:0}
+.tip dt{color:var(--muted);white-space:nowrap}
+.tip dd{margin:0;overflow-wrap:anywhere}
+.tip .warnl{margin-top:6px;color:#c9302c;font-weight:700}
+@media print{.tip{display:none!important}}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#222;color:#fff;padding:9px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60;max-width:92vw}
 .toast.on{opacity:1}
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
@@ -202,6 +213,7 @@ dialog label.chk{display:flex;gap:8px;align-items:center}
   <div class="btns"><button value="cancel">やめる</button><button value="ok" class="pri" id="askOk">OK</button></div></form>
 </dialog>
 
+<div id="tip" class="tip" role="tooltip"></div>
 <div id="toast" class="toast" role="status"></div>
 
 <script>
@@ -244,7 +256,7 @@ function el(tag, attrs, ...kids) {
     if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v;
     else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
   }
-  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : String(c));
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) e.append(c.nodeType ? c : String(c));
   return e;
 }
 function toast(msg, ms = 2800) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms); }
@@ -291,6 +303,7 @@ function normalizeRows(rows, date) {
     const name = (g(r,'kana') || g(r,'name')).replace(/\s*様$/, ''), menu = g(r,'menu'), idRaw = g(r,'id');
     out.push({ id: idRaw ? 'R' + idRaw.replace(/[^\w-]/g, '') : 'H' + hash([date, times[0], name, menu].join('|')),
       start: times[0], end: parseTimes(en)[0] || times[1] || '', name, menu, memberNo: g(r,'memberNo'), note: g(r,'note'),
+      kanji: g(r,'kana') && g(r,'name') ? g(r,'name').replace(/\s*様$/, '') : '', route: g(r,'route'), status: g(r,'status'), resNo: idRaw,
       web: /web|ネット|オンライン|インターネット|ＷＥＢ/i.test(g(r,'route')), cancelled: /キャンセル|取消|取り消し/.test(g(r,'status')) });
   }
   return { list: out, cols, skipped };
@@ -685,7 +698,7 @@ function endDrag() { S.drag = null; S.dragId = null; document.querySelectorAll('
 function card(r) {
   const pl = S.day.placements[r.id], staff = S.day.staffAssign[r.id] || [];
   const c = el('div', { class: ['card', pl && pl.auto && 'auto', (r.cancelled || r.missing) && 'cx', S.sel === r.id && 'sel'].filter(Boolean).join(' '), draggable: 'true',
-    title: [`${r.start}${r.end ? '〜' + r.end : ''}`, r.name, r.menu, r.note].filter(Boolean).join('\n') },
+    'aria-label': `${r.start} ${r.name} ${r.menu}` },
     el('div', { class: 'ct' },
       r.memberNo ? el('span', { class: 'no' }, r.memberNo) : null,
       r.web ? el('span', { class: 'web' }, 'web') : null,
@@ -703,6 +716,10 @@ function card(r) {
   c.addEventListener('dragover', (e) => { if (S.drag === 'staff') { e.preventDefault(); e.stopPropagation(); c.classList.add('drop'); } });
   c.addEventListener('dragleave', () => c.classList.remove('drop'));
   c.addEventListener('drop', (e) => { if (S.drag !== 'staff') return; e.preventDefault(); e.stopPropagation(); const n = S.dragId; endDrag(); if (!staff.includes(n)) setStaff(r.id, [...staff, n]); });
+  c.addEventListener('mouseenter', (e) => showTip(r, c, e));
+  c.addEventListener('mousemove', (e) => moveTip(e));
+  c.addEventListener('mouseleave', hideTip);
+  c.addEventListener('dragstart', hideTip);
   c.addEventListener('click', () => { S.sel = S.sel === r.id ? null : r.id; render(); });
   return c;
 }
@@ -711,7 +728,49 @@ function dropZone(node, room) {
   node.addEventListener('dragleave', (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop'); });
   node.addEventListener('drop', (e) => { if (S.drag !== 'res') return; e.preventDefault(); const id = S.dragId; endDrag(); place(id, room); });
 }
+// ---------- マウスを乗せたときの予約の詳細 ----------
+let tipTimer = null;
+function showTip(r, node, e) {
+  if (S.drag) return;
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => {
+    const tip = $('#tip'), pl = S.day.placements[r.id], staff = S.day.staffAssign[r.id] || [];
+    const room = pl ? (S.cfg.rooms.find((x) => x.id === pl.room) || {}).name : '';
+    const dur = r.end ? toMin(r.end) - toMin(r.start) : 0;
+    const rows = [
+      ['時間', `${r.start}${r.end ? '〜' + r.end : ''}${dur > 0 ? `（${dur}分）` : ''}`],
+      ['メニュー', r.menu],
+      ['番号', r.memberNo],
+      ['予約番号', r.resNo],
+      ['予約経路', r.route || (r.web ? 'web' : '')],
+      ['状態', r.status || (r.cancelled ? 'キャンセル' : '')],
+      ['処置室', room ? room + (pl.auto ? '（仮置き）' : '') : '未振り分け'],
+      ['担当', staff.join('、') || 'まだ決まっていません'],
+      ['備考', r.note],
+      ['取り込み', r.source === 'manual' ? '手入力' : r.source]
+    ].filter(([, v]) => v);
+    tip.replaceChildren(...[
+      el('div', { class: 'tn' }, r.name || '（名前なし）'),
+      r.kanji ? el('div', { class: 'tk' }, r.kanji) : null,
+      el('dl', {}, rows.map(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])),
+      r.cancelled ? el('div', { class: 'warnl' }, 'この予約はキャンセルされています') : null,
+      r.missing ? el('div', { class: 'warnl' }, '前回の取り込みにはありましたが、最新の一覧にはありません') : null].filter(Boolean));
+    tip.classList.add('on');
+    moveTip(e);
+  }, 250);
+}
+function moveTip(e) {
+  const tip = $('#tip'); if (!tip.classList.contains('on') || !e) return;
+  const w = tip.offsetWidth, h = tip.offsetHeight, pad = 14;
+  let x = e.clientX + pad, y = e.clientY + pad;
+  if (x + w > innerWidth - 8) x = e.clientX - w - pad;
+  if (y + h > innerHeight - 8) y = e.clientY - h - pad;
+  tip.style.left = Math.max(8, x) + 'px'; tip.style.top = Math.max(8, y) + 'px';
+}
+function hideTip() { clearTimeout(tipTimer); $('#tip').classList.remove('on'); }
+
 function render() {
+  hideTip();
   const cfg = S.cfg, d = S.day, slot = cfg.slotMinutes || 30, roomIds = new Set(cfg.rooms.map((x) => x.id));
   const tray = [], cells = {};
   for (const r of d.reservations) {
