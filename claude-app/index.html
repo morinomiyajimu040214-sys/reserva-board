@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>処置室振り分け表</title>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap">
 <style>
@@ -58,6 +59,12 @@ dialog label.chk{display:flex;gap:8px;align-items:center}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#222;color:#fff;padding:9px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60;max-width:92vw}
 .toast.on{opacity:1}
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
+.agent{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:12px}
+.agent h3{font-size:15px;margin:0 0 6px}
+.agent .btns{justify-content:flex-start;margin:6px 0 0}
+.log{font-size:12px;white-space:pre-wrap;color:var(--muted);max-height:140px;overflow:auto;margin-top:6px}
+@page{size:A4 landscape;margin:6mm}
+@media print{body{background:#fff}.bar,.remind,.preview,.tray,dialog,.toast{display:none!important}.wrap{padding:0;overflow:visible}.sheet-box{box-shadow:none;padding:0;zoom:var(--pz,.7)!important}.sheet .flag:not(.red),.sheet .del{display:none!important}.sheet .col{background-image:none}.sheet .snote{border:none}.sheet .memo{border:none;resize:none;overflow:hidden}.sheet .card.sel{outline:none}}
 @media(max-width:600px){.fg{grid-template-columns:minmax(0,1fr)}.bar h1{font-size:17px}}
 </style>
 <style id="sheetcss">
@@ -117,9 +124,10 @@ dialog label.chk{display:flex;gap:8px;align-items:center}
   </div>
   <div id="status" class="status">読み込み中…</div>
   <div class="grp">
-    <button id="impBtn" class="pri">予約を取り込む</button>
+    <button id="fetchBtn" class="pri">RESERVAから取り込む</button>
+    <button id="impBtn">貼り付け・CSV</button>
     <button id="addBtn">手入力</button>
-    <button id="printBtn" class="pri">印刷用ファイル（A4横）</button>
+    <button id="printBtn" class="pri">印刷（A4横）</button>
     <button id="fitBtn">実寸で表示</button>
     <button id="setBtn">設定</button>
   </div>
@@ -172,8 +180,15 @@ dialog label.chk{display:flex;gap:8px;align-items:center}
 <dialog id="setDlg">
   <form method="dialog" id="setForm">
     <h2>設定</h2>
+    <div class="agent">
+      <h3>RESERVA からの自動取り込み</h3>
+      <div id="agState" class="sub">確認中…</div>
+      <div class="btns" id="agBtns"></div>
+      <div id="agLog" class="log"></div>
+    </div>
+    <label>RESERVA 当日予約一覧のURL<span class="sub">{date} は 2026-12-04、{ymd} は 20261204 の形の日付に置き換わります。</span><input id="sUrl"></label>
     <label>担当者（1行に1人：名前,略称,色）<span class="sub">略称はカードの丸の中に出る文字です。色は #c9302c の形、空欄なら自動。</span><textarea id="sStaff" rows="8"></textarea></label>
-    <label>取り込みのお知らせ時刻（カンマ区切り）<span class="sub">この時刻を過ぎてまだ取り込んでいないと、画面上部にお知らせが出ます。</span><input id="sTimes"></label>
+    <label>自動取り込みの時刻（カンマ区切り、1日3回など）<span class="sub">取り込み担当のパソコンでアプリが開いていると、この時刻に自動で取り込みます。</span><input id="sTimes"></label>
     <label>時間帯（1行に1つ：名前,開始,終了）<textarea id="sSes" rows="2"></textarea></label>
     <label>処置室（1行に1室：ID,名前,説明）<span class="sub">IDは変えないでください（振り分け済みの予約がずれます）。</span><textarea id="sRooms" rows="8"></textarea></label>
     <label>自動の仮置きルール（1行：処置室ID: キーワード,キーワード）<textarea id="sRules" rows="8"></textarea></label>
@@ -196,6 +211,7 @@ const WD = ['日','月','火','水','木','金','土'];
 const SLOT_PX = 60;
 const PALETTE = ['#7b3fa0','#1d3f8f','#c9302c','#1e7d4a','#b5730c','#2e4053','#a8326e','#117a65','#5b3b8c','#2874a6','#8a5a1e','#4d5d6c'];
 const DEFAULT_CFG = {
+  reserva: { listUrl: 'https://reserva.be/rsv/customers' },
   refreshTimes: ['08:30','12:45','14:30'], slotMinutes: 30, defaultDuration: 30, autoAssign: true,
   sessions: [{label:'午前',start:'10:00',end:'13:00'},{label:'午後',start:'15:00',end:'18:30'}],
   rooms: [
@@ -348,11 +364,11 @@ function subscribeDay() {
 }
 
 // ---------- 取り込み（振り分け・担当は残す） ----------
-function merge(list, source) {
-  const d = S.day, byId = new Map(d.reservations.map((r) => [r.id, r])), seen = new Set(), newPl = {};
+function mergeInto(d, list, source) {
+  const byId = new Map(d.reservations.map((r) => [r.id, r])), seen = new Set(), newPl = {};
   let added = 0, missing = 0;
   const before = d.reservations.filter((r) => r.source !== 'manual' && !r.missing).length;
-  if (!list.length && before) return { error: `今回は0件でした（前回は${before}件）。貼り付けた内容を確認してください。前回の内容のままにしています。` };
+  if (!list.length && before) return { error: `今回は0件でした（前回は${before}件）。ログイン切れか画面の変更の可能性があるため、前回の内容のままにしています。` };
   for (const r of list) {
     seen.add(r.id);
     const old = byId.get(r.id);
@@ -365,11 +381,243 @@ function merge(list, source) {
   for (const r of d.reservations) if (r.source !== 'manual' && !seen.has(r.id)) { r.missing = true; missing++; }
   d.reservations.sort((a, b) => a.start.localeCompare(b.start));
   d.lastImport = { at: new Date().toISOString(), source, count: list.length, message: `新規${added}件・一覧から消えた${missing}件` };
-  write({ reservations: d.reservations, placements: newPl, lastImport: d.lastImport });
-  return { added, missing };
+  return { added, missing, newPl };
+}
+function merge(list, source) {
+  const res = mergeInto(S.day, list, source);
+  if (!res.error) write({ reservations: S.day.reservations, placements: res.newPl, lastImport: S.day.lastImport });
+  return res;
+}
+// 表示中でない日にも取り込めるようにする
+async function mergeForDate(date, list, source) {
+  if (date === S.date && (S.loaded || S.preview)) { const r = merge(list, source); render(); status(); return r; }
+  const ref = S.db.doc('days/' + date), snap = await ref.get();
+  const d = snap.exists ? { ...emptyDay(), ...structuredClone(snap.data()) } : emptyDay();
+  const r = mergeInto(d, list, source);
+  if (!r.error) await ref.set({ ...d, updatedAt: new Date().toISOString() });
+  return r;
+}
+
+// ---------- RESERVA から自動取り込み（院内パソコンに入れたアプリが担当） ----------
+const HELPER_JS = String.raw`'use strict';
+// 処置室振り分け表アプリが使う RESERVA 読み取り用の小さなプログラム（アプリが自動で作成）
+const path = require('path'), fs = require('fs');
+const [, , mode, date, listUrl, channel] = process.argv;
+const dir = __dirname, profile = path.join(dir, 'profile');
+const out = (o) => process.stdout.write('\n@@RESULT@@' + JSON.stringify(o) + '\n');
+function fill(u, d) { const [y, m, dd] = (d || '').split('-'); return u.replace(/\{date\}/g, d).replace(/\{ymd\}/g, y + m + dd).replace(/\{slash\}/g, y + '/' + m + '/' + dd); }
+async function open(headless) {
+  const { chromium } = require('playwright');
+  const o = { headless, locale: 'ja-JP', viewport: { width: 1400, height: 1000 } };
+  if (channel && channel !== 'bundled') { try { return await chromium.launchPersistentContext(profile, { ...o, channel }); } catch (e) {} }
+  return chromium.launchPersistentContext(profile, o);
+}
+(async () => {
+  try {
+    if (mode === 'check') { const c = await open(true); await c.close(); return out({ ok: true }); }
+    if (mode === 'login') {
+      const c = await open(false); const p = c.pages()[0] || (await c.newPage());
+      await p.goto(fill(listUrl, date)); await new Promise((r) => c.on('close', r)); return out({ ok: true });
+    }
+    const c = await open(true); const p = c.pages()[0] || (await c.newPage());
+    try {
+      await p.goto(fill(listUrl, date), { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await p.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {});
+      if (await p.locator('input[type="password"]:visible').count()) return out({ ok: false, code: 'LOGIN', error: 'RESERVA へのログインが必要です' });
+      await p.waitForSelector('table', { timeout: 15000 }).catch(() => {});
+      const tables = [];
+      for (const f of p.frames()) {
+        tables.push(...(await f.evaluate(() => {
+          const tx = (e) => (e ? e.innerText.replace(/\s+/g, ' ').trim() : '');
+          return Array.from(document.querySelectorAll('table')).map((t) => {
+            const trs = Array.from(t.querySelectorAll('tr')); if (trs.length < 2) return null;
+            const head = t.querySelector('thead tr') || trs[0];
+            const headers = Array.from(head.querySelectorAll('th,td')).map(tx);
+            const rows = trs.filter((r) => r !== head).slice(0, 600).map((r) => {
+              const c = Array.from(r.querySelectorAll('th,td')).map(tx); const o = {};
+              headers.forEach((h, i) => { if (h) o[h] = c[i] || ''; }); return o;
+            }).filter((o) => Object.values(o).some(Boolean));
+            return { headers, rows };
+          }).filter(Boolean);
+        }).catch(() => [])));
+      }
+      fs.writeFileSync(path.join(dir, 'last-page.html'), await p.content());
+      await p.screenshot({ path: path.join(dir, 'last-page.png'), fullPage: true }).catch(() => {});
+      out({ ok: true, tables, url: p.url() });
+    } finally { await c.close(); }
+  } catch (e) { out({ ok: false, error: String((e && e.message) || e).slice(0, 400) }); }
+})();
+`;
+const A = { desk: null, inApp: false, perm: 'unavailable', dir: '', sep: '/', node: '', ready: false, busy: false, id: Math.random().toString(36).slice(2), lastReq: null, tried: new Set() };
+const isAgent = () => A.inApp && A.perm === 'granted' && A.ready;
+const join = (...p) => p.join(A.sep);
+const q = (s) => '"' + String(s).replace(/"/g, '') + '"';
+function agLog(t) { const l = $('#agLog'); l.textContent = (l.textContent ? l.textContent + '\n' : '') + t; l.scrollTop = l.scrollHeight; }
+async function sh(cmd, opts = {}) { return A.desk.childProcess.exec(cmd, { cwd: A.dir, timeout: 180000, ...opts }); }
+async function runHelper(args, timeout) {
+  const plat = await A.desk.os.platform();
+  const channel = plat === 'win32' ? 'msedge' : plat === 'darwin' ? 'chrome' : 'bundled';
+  const r = await sh(`node ${q(join(A.dir, 'fetch.js'))} ${[...args, channel].map(q).join(' ')}`, { timeout: timeout || 180000 });
+  const m = (r.stdout || '').split('@@RESULT@@')[1];
+  if (!m) return { ok: false, error: ((r.stderr || r.stdout || '') + '').trim().slice(-300) || '読み取りプログラムが応答しませんでした' };
+  try { return JSON.parse(m.trim().split('\n')[0]); } catch { return { ok: false, error: '読み取り結果を解釈できませんでした' }; }
+}
+async function initDesktop() {
+  const d = window.claude?.use ? await window.claude.use('desktop') : null;
+  A.desk = d;
+  if (!d?.childProcess) { agentUI(); return; }
+  A.inApp = true;
+  d.app.dock.setIcon(drawIcon()).catch(() => {});
+  A.perm = await d.permissions.state('full-access').catch(() => 'unavailable');
+  if (A.perm === 'granted') await detectHelper();
+  agentUI(); status();
+}
+async function detectHelper() {
+  try {
+    const plat = await A.desk.os.platform(); A.sep = plat === 'win32' ? '\\' : '/';
+    A.dir = join(await A.desk.os.homedir(), 'reserva-helper');
+    A.ready = (await A.desk.fs.exists(join(A.dir, 'node_modules', 'playwright'))) && (await A.desk.fs.exists(join(A.dir, 'fetch.js')));
+    if (A.ready) await A.desk.fs.writeFile(join(A.dir, 'fetch.js'), HELPER_JS, 'utf8'); // 最新版に更新
+  } catch { A.ready = false; }
+}
+async function setupHelper() {
+  A.busy = true; agentUI(); $('#agLog').textContent = '';
+  try {
+    A.perm = (await A.desk.permissions.request(['full-access']))['full-access'];
+    if (A.perm !== 'granted') { agLog('パソコンの操作が許可されませんでした。'); return; }
+    await detectHelper();
+    const v = await A.desk.childProcess.exec('node -v', { timeout: 20000 }).catch(() => null);
+    if (!v || v.code !== 0) { agLog('Node.js が見つかりません。https://nodejs.org/ja から「LTS」版を入れ、Claude を開き直してから、もう一度押してください。'); return; }
+    agLog('Node.js ' + v.stdout.trim() + ' を確認しました。');
+    await A.desk.fs.mkdir(A.dir, { recursive: true });
+    await A.desk.fs.writeFile(join(A.dir, 'package.json'), JSON.stringify({ name: 'reserva-helper', private: true, dependencies: { playwright: '1.47.2' } }, null, 2), 'utf8');
+    await A.desk.fs.writeFile(join(A.dir, 'fetch.js'), HELPER_JS, 'utf8');
+    agLog('部品を入れています（数分かかります）…');
+    const r = await sh('npm install --no-audit --no-fund', { timeout: 600000 });
+    if (r.code !== 0) { agLog('部品を入れられませんでした：' + (r.stderr || '').slice(-300)); return; }
+    agLog('ブラウザの動作を確認しています…');
+    let c = await runHelper(['check', '', ''], 120000);
+    if (!c.ok) {
+      agLog('パソコンのブラウザが使えないため、専用のブラウザを入れます…');
+      await sh('npx playwright install chromium', { timeout: 600000 });
+      c = await runHelper(['check', '', ''], 120000);
+    }
+    if (!c.ok) { agLog('ブラウザを起動できませんでした：' + c.error); return; }
+    A.ready = true;
+    agLog('準備ができました。次に「RESERVA にログイン」を押してください。');
+  } catch (e) { agLog('準備の途中で止まりました：' + (e.message || e)); }
+  finally { A.busy = false; agentUI(); status(); }
+}
+async function loginReserva() {
+  A.busy = true; agentUI();
+  agLog('ブラウザが開きます。RESERVA にログインして当日予約の画面が出たら、そのブラウザを閉じてください。');
+  try { const r = await runHelper(['login', S.date, S.cfg.reserva.listUrl], 900000); agLog(r.ok ? 'ログイン状態を保存しました。「テスト取り込み」で確認できます。' : 'ログインの画面を開けませんでした：' + r.error); }
+  catch (e) { agLog('ログインの画面を開けませんでした：' + (e.message || e)); }
+  finally { A.busy = false; agentUI(); }
+}
+// このパソコンで RESERVA を読み取り、表に反映する
+async function fetchHere(date, why) {
+  if (A.busy) return { ok: false, error: 'ほかの処理の最中です' };
+  A.busy = true; S.fetching = true; status();
+  const ctl = S.db.doc('control/fetch');
+  try {
+    const lock = await S.db.doc('control/lock').acquire({ holder: A.id, ttlMs: 240000 }).catch(() => ({ acquired: true }));
+    if (!lock.acquired) return { ok: false, error: '別のパソコンで取り込み中です' };
+    await ctl.set({ reqId: 'a' + Date.now(), date, state: 'running', why, at: new Date().toISOString(), message: '' }).catch(() => {});
+    const r = await runHelper(['fetch', date, S.cfg.reserva.listUrl]);
+    let res;
+    if (!r.ok) res = { ok: false, error: r.code === 'LOGIN' ? 'RESERVA のログインが切れています。設定 →「RESERVA にログイン」を押してください' : '読み取りに失敗しました：' + r.error };
+    else {
+      const best = (r.tables || []).map((t) => ({ t, sc: Object.keys(resolveCols(t.headers)).length * 1000 + t.rows.length })).sort((a, b) => b.sc - a.sc)[0];
+      if (!best) res = { ok: false, error: '予約一覧の表が見つかりませんでした（設定の「当日予約一覧のURL」を確認してください）' };
+      else {
+        const n = normalizeRows(best.t.rows, date);
+        const m = await mergeForDate(date, n.list, 'RESERVA自動');
+        res = m.error ? { ok: false, error: m.error } : { ok: true, count: n.list.length, added: m.added, missing: m.missing };
+      }
+    }
+    await ctl.update({ state: res.ok ? 'done' : 'error', message: res.ok ? `${res.count}件` : res.error, at: new Date().toISOString() }).catch(() => {});
+    return res;
+  } catch (e) {
+    await ctl.update({ state: 'error', message: String(e.message || e), at: new Date().toISOString() }).catch(() => {});
+    return { ok: false, error: String(e.message || e) };
+  } finally { A.busy = false; S.fetching = false; status(); }
+}
+// ボタン：担当パソコンならその場で、ほかのパソコンなら担当パソコンに頼む
+async function fetchClick() {
+  if (S.preview || !S.db) return toast('Claude で開いたときに使えます');
+  if (isAgent()) {
+    const r = await fetchHere(S.date, 'ボタン');
+    return toast(r.ok ? `RESERVA から ${r.count}件 取り込みました（新規${r.added}件）` : r.error, r.ok ? 3500 : 7000);
+  }
+  const reqId = 'q' + Date.now() + A.id;
+  try { await S.db.doc('control/fetch').set({ reqId, date: S.date, state: 'waiting', at: new Date().toISOString(), message: '' }); }
+  catch { return toast('取り込みを頼めませんでした', 4000); }
+  S.fetching = true; status();
+  setTimeout(async () => {
+    if (S.ctl && S.ctl.reqId === reqId && S.ctl.state === 'waiting') {
+      S.fetching = false; status();
+      if (await ask('取り込み担当のパソコンが応答しません', '取り込み担当のパソコンで、このアプリが開いていない可能性があります。RESERVA の一覧を貼り付けて取り込みますか？', '貼り付けで取り込む')) openImport();
+    }
+  }, 25000);
+}
+function onControl(c) {
+  S.ctl = c;
+  if (c && c.state !== 'waiting' && c.state !== 'running') S.fetching = false;
+  // 担当パソコン：ほかのパソコンからの依頼を受ける
+  if (isAgent() && c && c.state === 'waiting' && c.reqId !== A.lastReq) {
+    A.lastReq = c.reqId;
+    fetchHere(c.date, '依頼');
+  }
+  status();
+}
+// 担当パソコン：決めた時刻に自動で取り込む
+async function autoTick() {
+  if (!isAgent() || A.busy || !S.db) return;
+  const now = new Date(), today = localDate(now), nowM = now.getHours() * 60 + now.getMinutes();
+  for (const t of S.cfg.refreshTimes || []) {
+    const tm = toMin(t), key = today + ' ' + t;
+    if (nowM < tm || nowM > tm + 60 || A.tried.has(key)) continue;
+    const snap = await S.db.doc('days/' + today).get().catch(() => null);
+    const last = snap && snap.exists && snap.data().lastImport ? new Date(snap.data().lastImport.at) : null;
+    const slot = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Math.floor(tm / 60), tm % 60);
+    A.tried.add(key);
+    if (last && last >= slot) continue;
+    await fetchHere(today, '自動 ' + t);
+    return;
+  }
+}
+setInterval(autoTick, 30000);
+function drawIcon() {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  g.fillStyle = '#1d3f8f'; g.beginPath(); g.roundRect(8, 8, 240, 240, 48); g.fill();
+  g.fillStyle = '#fff'; g.fillRect(40, 52, 176, 152);
+  g.strokeStyle = '#9aa7c4'; g.lineWidth = 3; g.setLineDash([6, 6]);
+  for (const x of [84, 128, 172]) { g.beginPath(); g.moveTo(x, 60); g.lineTo(x, 196); g.stroke(); }
+  g.setLineDash([]); g.fillStyle = '#1d3f8f'; g.fillRect(48, 74, 30, 34); g.fillRect(136, 120, 30, 48);
+  g.strokeStyle = '#c9302c'; g.lineWidth = 6; g.beginPath(); g.arc(196, 176, 18, 0, Math.PI * 2); g.stroke();
+  return c.toDataURL('image/png');
+}
+async function agentUI() {
+  const st = $('#agState'), bt = $('#agBtns'); if (!st) return;
+  bt.replaceChildren();
+  const b = (label, fn, pri) => bt.append(el('button', { type: 'button', class: pri ? 'pri' : null, disabled: A.busy || null, onclick: fn }, label));
+  if (!A.inApp) {
+    const state = await A.desk?.install?.state?.().catch(() => 'unavailable');
+    st.textContent = '自動取り込みは、院内のパソコン1台に、このアプリを「パソコンのアプリ」として入れて使います（Claude デスクトップアプリが必要です）。ほかのパソコン・iPad の「RESERVAから取り込む」ボタンは、そのパソコンに取り込みを頼みます。';
+    if (state === 'available') b('このパソコンにアプリとして入れる', async () => { const r = await A.desk.install.request().catch(() => 'failed'); if (r === 'installed') toast('入れました。パソコンのアプリ一覧から開いてください', 5000); }, true);
+    if (state === 'installed' && A.desk.install.open) b('入れたアプリを開く', () => A.desk.install.open().catch(() => {}), true);
+    return;
+  }
+  if (A.perm === 'denied') { st.textContent = 'パソコンの操作が許可されていません。'; b('許可の設定を開く', () => A.desk.permissions.manage().catch(() => {})); return; }
+  st.textContent = isAgent() ? 'このパソコンが取り込み担当です。アプリを開いている間、決めた時刻に自動で取り込みます。' : 'このパソコンを取り込み担当にするには「準備する」を押してください（初回だけ。数分かかります）。';
+  b(A.ready ? '準備をやり直す' : '準備する（初回）', setupHelper, !A.ready);
+  if (A.ready) { b('RESERVA にログイン', loginReserva, true); b('テスト取り込み', async () => { const r = await fetchHere(S.date, 'テスト'); agLog(r.ok ? `${fmtDate(S.date)}：${r.count}件 読み取りました。` : r.error); }); }
+  if (A.ready) b('読み取った画面を開く', () => A.desk.shell.openPath(join(A.dir, 'last-page.png')).catch(() => agLog('まだ画面の写真がありません。')));
 }
 
 // ---------- 操作 ----------
+
 function place(id, room) { S.day.placements[id] = room ? { room, auto: false } : null; render(); write({ placements: { [id]: S.day.placements[id] } }); }
 function confirmPl(id) { const p = S.day.placements[id]; if (!p) return; p.auto = false; render(); write({ placements: { [id]: p } }); }
 function setStaff(id, list) { S.day.staffAssign[id] = [...new Set(list)]; render(); write({ staffAssign: { [id]: S.day.staffAssign[id] } }); }
@@ -385,25 +633,33 @@ function setStatus(t, err) { const s = $('#status'); s.textContent = t; s.classL
 function status() {
   if (S.preview) return setStatus('見本を表示中（保存されません）');
   if (!S.db) return setStatus('このページを Claude で開くと、保存と共有ができます', true);
-  const f = S.day.lastImport;
-  if (!f) setStatus(S.loaded ? 'この日はまだ取り込んでいません' : '読み込み中…');
-  else { const t = new Date(f.at); setStatus(`最終取り込み ${t.getMonth()+1}/${t.getDate()} ${toHM(t.getHours()*60+t.getMinutes())}（${f.source}・${f.count}件／${f.message}）`); }
+  const btn = $('#fetchBtn'); btn.disabled = !!S.fetching; btn.textContent = S.fetching ? '取り込み中…' : 'RESERVAから取り込む';
+  const tag = isAgent() ? '　［このパソコンが取り込み担当］' : '';
+  const c = S.ctl, recent = c && c.at && Date.now() - new Date(c.at).getTime() < 10 * 60000;
+  if (S.fetching || (recent && c.state === 'running')) setStatus('RESERVA から読み込んでいます…' + tag);
+  else if (recent && c.state === 'waiting') setStatus('取り込み担当のパソコンに依頼しました…' + tag);
+  else if (c && c.state === 'error' && c.date === S.date && Date.now() - new Date(c.at).getTime() < 3 * 3600000) { const t = new Date(c.at); setStatus(`取り込み失敗 ${toHM(t.getHours()*60+t.getMinutes())}：${c.message}${tag}`, true); }
+  else {
+    const f = S.day.lastImport;
+    if (!f) setStatus((S.loaded ? 'この日はまだ取り込んでいません' : '読み込み中…') + tag);
+    else { const t = new Date(f.at); setStatus(`最終取り込み ${t.getMonth()+1}/${t.getDate()} ${toHM(t.getHours()*60+t.getMinutes())}（${f.source}・${f.count}件／${f.message}）　自動：${(S.cfg.refreshTimes || []).join('・')}${tag}`); }
+  }
   remind();
 }
 function remind() {
   const box = $('#remind');
   const now = new Date(), today = localDate(now), nowM = now.getHours() * 60 + now.getMinutes();
   let due = null;
-  if (S.date === today && !S.preview && S.db && S.loaded) {
+  if (S.date === today && !S.preview && S.db && S.loaded && !S.fetching) {
     const last = S.day.lastImport ? new Date(S.day.lastImport.at) : null;
     for (const t of S.cfg.refreshTimes || []) {
-      const tm = toMin(t); if (tm > nowM) continue;
+      const tm = toMin(t); if (tm + 10 > nowM) continue; // 予定時刻から10分たっても取り込まれていないとき
       const tDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Math.floor(tm / 60), tm % 60);
       if (!last || last < tDate) due = t;
     }
   }
   box.classList.toggle('on', !!due);
-  if (due) $('#remindTx').textContent = `${due} の取り込み時間です。RESERVA の予約一覧をコピーして取り込んでください。`;
+  if (due) $('#remindTx').textContent = `${due} の自動取り込みが行われていません。取り込み担当のパソコンでアプリが開いているか確認してください。`;
 }
 setInterval(remind, 30000);
 
@@ -576,7 +832,7 @@ $('#impDlg').addEventListener('close', () => {
   if (res.error) return toast(res.error, 6000);
   render(); status(); toast(`取り込みました（新規${res.added}件・一覧から消えた${res.missing}件）`);
 });
-$('#impBtn').onclick = openImport; $('#remindBtn').onclick = openImport;
+$('#impBtn').onclick = openImport; $('#remindBtn').onclick = fetchClick; $('#fetchBtn').onclick = fetchClick;
 
 // ---------- 手入力 ----------
 function openAdd() { $('#addForm').reset(); $('#aRoom').replaceChildren(el('option', { value: '' }, '（未振り分け）'), ...S.cfg.rooms.map((r) => el('option', { value: r.id }, r.name))); $('#addDlg').showModal(); }
@@ -599,6 +855,8 @@ $('#setBtn').onclick = () => {
   $('#sRooms').value = c.rooms.map((r) => [r.id, r.name, r.sub].join(',')).join('\n');
   $('#sRules').value = c.rules.map((r) => `${r.room}: ${r.keywords.join(',')}`).join('\n');
   $('#sAuto').checked = !!c.autoAssign;
+  $('#sUrl').value = (c.reserva && c.reserva.listUrl) || '';
+  agentUI();
   $('#setDlg').showModal();
 };
 $('#setDlg').addEventListener('close', async () => {
@@ -610,7 +868,7 @@ $('#setDlg').addEventListener('close', async () => {
   const rules = lines($('#sRules').value).map((l) => { const [room, kw = ''] = l.split(/[:：]/); return { room: room.trim(), keywords: sp(kw).filter(Boolean) }; }).filter((r) => r.room && r.keywords.length);
   const refreshTimes = sp($('#sTimes').value).filter(hm).map((t) => t.padStart(5, '0'));
   if (!rooms.length || !sessions.length) return toast('処置室と時間帯は1つ以上必要です');
-  S.cfg = { ...S.cfg, staff, rooms, sessions, rules, refreshTimes, autoAssign: $('#sAuto').checked };
+  S.cfg = { ...S.cfg, staff, rooms, sessions, rules, refreshTimes, autoAssign: $('#sAuto').checked, reserva: { ...(S.cfg.reserva || {}), listUrl: $('#sUrl').value.trim() || DEFAULT_CFG.reserva.listUrl } };
   render(); status();
   if (S.db) { try { await S.db.doc('config/main').set(S.cfg); toast('設定を保存しました'); } catch { toast('設定を保存できませんでした', 4000); } }
   else toast('この表示では設定は保存されません');
@@ -637,6 +895,12 @@ $('#printBtn').onclick = async () => {
   const n = S.day.reservations.filter((r) => !S.day.placements[r.id] && !r.cancelled && !r.missing).length;
   if (n && !(await ask('印刷用ファイル', `未振り分けの予約が ${n}件 あります。このまま作りますか？`, '作る'))) return;
   S.sel = null; render();
+  if (A.inApp && A.desk?.window?.print) {
+    const box = $('#sheetBox'), z = box.style.zoom; box.style.zoom = '';
+    const mm = 96 / 25.4; document.documentElement.style.setProperty('--pz', (Math.min((297 - 12) * mm / box.offsetWidth, (210 - 12) * mm / box.offsetHeight, 1) * 0.98).toFixed(3));
+    box.style.zoom = z;
+    try { await A.desk.window.print(); return; } catch (e) { /* 印刷できないときはファイルで */ }
+  }
   const dl = await window.claude?.use?.('downloads');
   if (!dl) return toast('この表示ではファイルを保存できません。Claude でこのページを開いてください', 5000);
   try { await dl.save({ filename: `振り分け表_${S.date}.html`, data: printHTML() }); toast('保存しました。ファイルを開くと印刷の画面が出ます（用紙：A4・横）', 6000); }
@@ -662,8 +926,10 @@ render(); status();
   const db = window.claude?.use ? await window.claude.use('db') : null;
   S.db = db;
   if (!db) { status(); startPreview(); return; }
+  db.doc('control/fetch').onSnapshot((snap) => onControl(snap.exists ? snap.data() : null), () => {});
+  initDesktop();
   db.doc('config/main').onSnapshot((snap) => {
-    if (snap.exists) { S.cfg = { ...structuredClone(DEFAULT_CFG), ...structuredClone(snap.data()) }; if (S.drag) S.pendingRender = true; else render(); status(); }
+    if (snap.exists) { const v = structuredClone(snap.data()); S.cfg = { ...structuredClone(DEFAULT_CFG), ...v, reserva: { ...DEFAULT_CFG.reserva, ...(v.reserva || {}) } }; if (S.drag) S.pendingRender = true; else render(); status(); }
   }, () => {});
   subscribeDay();
 })();
