@@ -2,16 +2,17 @@
 // 処置室 振り分けボード（画面側）
 const $ = (s) => document.querySelector(s);
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
-const S = { cfg: null, date: null, day: null, selected: null, dragKind: null, dragId: null, pollTimer: null };
+const S = { me: null, ro: false, cfg: null, date: null, day: null, selected: null, dragKind: null, dragId: null, pollTimer: null };
 
 // ---------- 共通 ----------
 async function api(path, opts = {}) {
   const res = await fetch('/api/' + path, {
     method: opts.method || 'GET',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Board': '1' },
     body: opts.body ? JSON.stringify(opts.body) : undefined
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { location.href = '/login.html'; throw new Error('ログインが必要です'); }
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
@@ -108,13 +109,12 @@ function cardEl(r, inTray) {
   const staff = S.day.staffAssign[r.id] || [];
   const cls = ['card', pl && pl.auto && 'auto', r.cancelled && 'cancelled', r.missing && 'missing', S.selected === r.id && 'sel'].filter(Boolean).join(' ');
   const card = el('div', {
-    class: cls, draggable: 'true', 'data-id': r.id,
-    title: [`${r.start}${r.end ? '〜' + r.end : ''}`, r.name, r.menu, r.note].filter(Boolean).join('\n')
+    class: cls, draggable: S.ro ? null : 'true', 'data-id': r.id, 'aria-label': `${r.start} ${r.name} ${r.menu}`
   },
     el('div', { class: 'c-top' },
       r.memberNo ? el('span', { class: 'no' }, r.memberNo) : null,
       r.web ? el('span', { class: 'web' }, 'web') : null,
-      pl && pl.auto ? el('span', { class: 'flag', title: 'クリックで確定（自動の仮置き）', onclick: (e) => { e.stopPropagation(); confirmPlace(r.id); } }, '仮') : null,
+      pl && pl.auto ? el('span', { class: 'flag', title: 'クリックで確定（自動の仮置き）', onclick: (e) => { e.stopPropagation(); if (!S.ro) confirmPlace(r.id); } }, '仮') : null,
       r.cancelled ? el('span', { class: 'flag red' }, 'キャンセル') : null,
       r.missing ? el('span', { class: 'flag red', title: '前回の取り込みにはあったが、今回の一覧にはありません' }, '一覧から消えた') : null,
       el('span', { class: 'tm' }, r.start)
@@ -125,7 +125,7 @@ function cardEl(r, inTray) {
       const s = staffOf(n);
       return el('span', { class: 'badge', style: `color:${s.color}`, title: `${n}（クリックで外す）`, onclick: (e) => { e.stopPropagation(); setStaff(r.id, staff.filter((x) => x !== n)); } }, s.short || n);
     })),
-    (r.source === 'manual' || r.missing) ? el('span', { class: 'del', title: 'この予約を削除', onclick: (e) => { e.stopPropagation(); deleteRes(r); } }, '✕') : null
+    (r.source === 'manual' || r.missing) && !S.ro ? el('span', { class: 'del', title: 'この予約を削除', onclick: (e) => { e.stopPropagation(); deleteRes(r); } }, '✕') : null
   );
   // カードをドラッグ → 処置室へ
   card.addEventListener('dragstart', (e) => {
@@ -144,7 +144,11 @@ function cardEl(r, inTray) {
     if (!staff.includes(name)) setStaff(r.id, [...staff, name]);
   });
   // タップで選択（iPad など、ドラッグしにくいとき用）
-  card.addEventListener('click', () => { S.selected = S.selected === r.id ? null : r.id; render(); });
+  card.addEventListener('mouseenter', (e) => showTip(r, e));
+  card.addEventListener('mousemove', moveTip);
+  card.addEventListener('mouseleave', hideTip);
+  card.addEventListener('dragstart', hideTip);
+  card.addEventListener('click', () => { if (S.ro) return; S.selected = S.selected === r.id ? null : r.id; render(); });
   return card;
 }
 
@@ -164,7 +168,87 @@ function makeDropZone(node, room) {
   });
 }
 
+// ---------- マウスを乗せたときの予約の詳細 ----------
+let tipTimer = null, tipEv = null;
+function showTip(r, e) {
+  if (S.dragKind) return;
+  tipEv = e; clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => {
+    const tip = $('#tip'), pl = S.day.placements[r.id], staff = S.day.staffAssign[r.id] || [];
+    const room = pl ? (S.cfg.rooms.find((x) => x.id === pl.room) || {}).name : '';
+    const dur = r.end ? toMin(r.end) - toMin(r.start) : 0;
+    const rows = [
+      ['時間', `${r.start}${r.end ? '〜' + r.end : ''}${dur > 0 ? `（${dur}分）` : ''}`], ['メニュー', r.menu], ['番号', r.memberNo], ['予約番号', r.resNo],
+      ['予約経路', r.route || (r.web ? 'web' : '')], ['状態', r.status || (r.cancelled ? 'キャンセル' : '')],
+      ['処置室', room ? room + (pl.auto ? '（仮置き）' : '') : '未振り分け'], ['担当', staff.join('、') || 'まだ決まっていません'],
+      ['備考', r.note], ['取り込み', r.source === 'manual' ? '手入力' : r.source === 'reserva' ? 'RESERVA' : r.source]
+    ].filter(([, v]) => v);
+    tip.replaceChildren(...[
+      el('div', { class: 'tn' }, r.name || '（名前なし）'),
+      r.kanji ? el('div', { class: 'tk' }, r.kanji) : null,
+      el('dl', {}, ...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])),
+      r.cancelled ? el('div', { class: 'warnl' }, 'この予約はキャンセルされています') : null,
+      r.missing ? el('div', { class: 'warnl' }, '前回の取り込みにはありましたが、最新の一覧にはありません') : null
+    ].filter(Boolean));
+    tip.classList.add('on'); moveTip(tipEv);
+  }, 250);
+}
+function moveTip(e) {
+  tipEv = e; const tip = $('#tip'); if (!tip.classList.contains('on') || !e) return;
+  const w = tip.offsetWidth, h = tip.offsetHeight, pad = 14;
+  let x = e.clientX + pad, y = e.clientY + pad;
+  if (x + w > innerWidth - 8) x = e.clientX - w - pad;
+  if (y + h > innerHeight - 8) y = e.clientY - h - pad;
+  tip.style.left = Math.max(8, x) + 'px'; tip.style.top = Math.max(8, y) + 'px';
+}
+function hideTip() { clearTimeout(tipTimer); $('#tip').classList.remove('on'); }
+
+// ---------- ログイン中の人・アカウント ----------
+function whoUI() {
+  const w = $('#who'); w.replaceChildren();
+  if (!S.me) return;
+  w.append(S.me.name + ' さん', el('span', { class: 'role ' + S.me.role }, S.me.roleLabel));
+  document.body.classList.toggle('ro', S.ro);
+  document.body.classList.toggle('admin', S.me.role === 'admin');
+}
+$('#logoutBtn').onclick = async () => { await api('auth/logout', { method: 'POST' }).catch(() => {}); location.href = '/login.html'; };
+$('#pwBtn').onclick = () => { $('#pwForm').reset(); $('#pwErr').textContent = ''; $('#pwDialog').showModal(); };
+$('#pwForm').addEventListener('submit', async (e) => {
+  if (e.submitter && e.submitter.value !== 'ok') return;
+  e.preventDefault();
+  const f = $('#pwForm');
+  if (f.next.value !== f.next2.value) { $('#pwErr').textContent = '確認用のパスワードが一致しません'; return; }
+  try { await api('password', { method: 'POST', body: { current: f.current.value, next: f.next.value } }); $('#pwDialog').close(); toast('パスワードを変更しました'); }
+  catch (err) { $('#pwErr').textContent = err.message; }
+});
+async function loadUsers() {
+  const list = await api('users');
+  const tb = $('#usersBody'); tb.replaceChildren();
+  for (const u of list) {
+    const sel = el('select', {}, ...[['viewer', '閲覧のみ'], ['editor', '編集'], ['admin', '管理者']].map(([v, l]) => el('option', { value: v, selected: u.role === v }, l)));
+    sel.onchange = async () => { try { await api('users/' + u.id, { method: 'PUT', body: { role: sel.value } }); toast('権限を変更しました'); } catch (err) { toast(err.message, 4000); loadUsers(); } };
+    const reset = el('button', { type: 'button', onclick: async () => {
+      const pw = prompt(`${u.name} さんの新しいパスワード（8文字以上）`); if (!pw) return;
+      try { await api(`users/${u.id}/password`, { method: 'POST', body: { password: pw } }); toast('パスワードを再設定しました'); } catch (err) { toast(err.message, 4000); }
+    } }, 'パスワード再設定');
+    const del = u.id === S.me.id ? el('span', {}, '（自分）') : el('button', { type: 'button', onclick: async () => {
+      if (!confirm(`${u.name} さんのアカウントを削除しますか？`)) return;
+      try { await api('users/' + u.id, { method: 'DELETE' }); loadUsers(); } catch (err) { toast(err.message, 4000); }
+    } }, '削除');
+    tb.append(el('tr', {}, el('td', {}, u.name), el('td', {}, u.loginId), el('td', {}, u.id === S.me.id ? u.roleLabel : sel), el('td', {}, reset, ' ', del)));
+  }
+}
+$('#usersBtn').onclick = async () => { $('#uErr').textContent = ''; await loadUsers(); $('#usersDialog').showModal(); };
+$('#uAdd').onclick = async () => {
+  $('#uErr').textContent = '';
+  try {
+    await api('users', { method: 'POST', body: { name: $('#uName').value, loginId: $('#uId').value, role: $('#uRole').value, password: $('#uPw').value } });
+    ['#uName', '#uId', '#uPw'].forEach((x) => ($(x).value = '')); await loadUsers(); toast('アカウントを追加しました');
+  } catch (err) { $('#uErr').textContent = err.message; }
+};
+
 function render() {
+  hideTip();
   const { cfg, day } = S;
   const slotPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--slot')) || 60;
   const slot = cfg.slotMinutes || 30;
@@ -226,7 +310,7 @@ function render() {
   const counts = {};
   Object.values(day.staffAssign).flat().forEach((n) => (counts[n] = (counts[n] || 0) + 1));
   (cfg.staff || []).forEach((s) => {
-    const chip = el('span', { class: 'chip' + (S.selected ? ' tap-ok' : ''), draggable: 'true', style: `color:${s.color}`, title: '予約カードへドラッグして担当を設定' },
+    const chip = el('span', { class: 'chip' + (S.selected ? ' tap-ok' : ''), draggable: S.ro ? null : 'true', style: `color:${s.color}`, title: S.ro ? s.name : '予約カードへドラッグして担当を設定' },
       s.name, counts[s.name] ? el('span', { class: 'cnt' }, counts[s.name]) : null);
     chip.addEventListener('dragstart', (e) => { S.dragKind = 'staff'; S.dragId = s.name; e.dataTransfer.setData('text/plain', 'staff:' + s.name); e.dataTransfer.effectAllowed = 'copy'; });
     chip.addEventListener('dragend', endDrag);
@@ -235,11 +319,11 @@ function render() {
       const cur = day.staffAssign[S.selected] || [];
       setStaff(S.selected, cur.includes(s.name) ? cur.filter((x) => x !== s.name) : [...cur, s.name]);
     });
-    const note = el('input', { class: 'staff-note', value: day.staffNotes[s.name] || '', placeholder: '', title: 'その日のメモ（休み・早番など）' });
+    const note = el('input', { class: 'staff-note', value: day.staffNotes[s.name] || '', placeholder: '', title: 'その日のメモ（休み・早番など）', readonly: S.ro });
     note.addEventListener('change', () => api(`day/${S.date}/staffnote`, { method: 'POST', body: { name: s.name, note: note.value.trim() } }).then((d) => { S.day = d; }));
     panel.append(el('div', { class: 'staff-row' }, chip, note));
   });
-  const memo = el('textarea', { class: 'day-memo', placeholder: '連絡メモ（例：業者アポ 13:00〜）' });
+  const memo = el('textarea', { class: 'day-memo', placeholder: S.ro ? '' : '連絡メモ（例：業者アポ 13:00〜）', readonly: S.ro });
   memo.value = day.memo || '';
   memo.addEventListener('change', () => api(`day/${S.date}/memo`, { method: 'POST', body: { memo: memo.value } }).then((d) => { S.day = d; }));
   panel.append(el('div', { class: 'memo-label' }, 'メモ'), memo);
@@ -255,18 +339,22 @@ function render() {
 
 // ---------- 操作 ----------
 async function place(id, room) {
+  if (S.ro) return toast('閲覧のみの権限です。変更はできません');
   S.day = await api(`day/${S.date}/place`, { method: 'POST', body: { id, room } });
   render();
 }
 async function confirmPlace(id) {
+  if (S.ro) return toast('閲覧のみの権限です。変更はできません');
   S.day = await api(`day/${S.date}/confirm`, { method: 'POST', body: { id } });
   render();
 }
 async function setStaff(id, staff) {
+  if (S.ro) return toast('閲覧のみの権限です。変更はできません');
   S.day = await api(`day/${S.date}/staff`, { method: 'POST', body: { id, staff } });
   render();
 }
 async function deleteRes(r) {
+  if (S.ro) return toast('閲覧のみの権限です。変更はできません');
   if (!confirm(`「${r.start} ${r.name} ${r.menu}」を削除しますか？`)) return;
   S.day = await api(`day/${S.date}/manual`, { method: 'DELETE', body: { id: r.id } });
   render();
@@ -389,6 +477,7 @@ $('#printBtn').onclick = () => {
 
 // ---------- 開始 ----------
 (async () => {
+  S.me = await api('me'); S.ro = S.me.role === 'viewer'; whoUI();
   S.cfg = await api('config');
   const q = new URLSearchParams(location.search).get('date');
   await setDate(q || (await api('today')).date);

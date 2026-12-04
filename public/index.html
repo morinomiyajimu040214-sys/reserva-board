@@ -18,18 +18,24 @@
   <div class="tb-mid">
     <span id="fetchStatus" class="fetch-status"></span>
   </div>
+  <div class="tb-user">
+    <span id="who" class="who"></span>
+    <button id="usersBtn" class="admin-only">スタッフのアカウント</button>
+    <button id="pwBtn">パスワード変更</button>
+    <button id="logoutBtn">ログアウト</button>
+  </div>
   <div class="tb-right">
-    <button id="refreshBtn" class="primary">RESERVAから更新</button>
-    <label class="btn">CSV取り込み<input type="file" id="csvInput" accept=".csv,text/csv" hidden></label>
-    <button id="addBtn">予約を手入力</button>
+    <button id="refreshBtn" class="primary edit-only">RESERVAから更新</button>
+    <label class="btn edit-only">CSV取り込み<input type="file" id="csvInput" accept=".csv,text/csv" hidden></label>
+    <button id="addBtn" class="edit-only">予約を手入力</button>
     <button id="printBtn" class="primary">印刷（A4横）</button>
-    <button id="settingsBtn">設定</button>
+    <button id="settingsBtn" class="admin-only">設定</button>
   </div>
 </header>
 
 <section id="tray" class="tray no-print">
   <div class="tray-head">未振り分け <span id="trayCount">0</span>件
-    <span class="hint">カードを処置室の列へドラッグ ／ 担当者の名前をカードへドラッグ（名前は右に残ります）／ 担当の丸をクリックで外す</span>
+    <span class="hint edit-only">カードを処置室の列へドラッグ ／ 担当者の名前をカードへドラッグ（名前は右に残ります）／ 担当の丸をクリックで外す</span>
   </div>
   <div id="trayBody" class="tray-body"></div>
 </section>
@@ -89,6 +95,43 @@
   </form>
 </dialog>
 
+<!-- パスワード変更 -->
+<dialog id="pwDialog">
+  <form method="dialog" id="pwForm">
+    <h3>パスワード変更</h3>
+    <label>今のパスワード<input type="password" name="current" autocomplete="current-password" required></label>
+    <label>新しいパスワード（8文字以上）<input type="password" name="next" autocomplete="new-password" required minlength="8"></label>
+    <label>新しいパスワード（確認）<input type="password" name="next2" autocomplete="new-password" required minlength="8"></label>
+    <div class="dlg-err" id="pwErr"></div>
+    <div class="dlg-btns">
+      <button value="cancel" formnovalidate>やめる</button>
+      <button value="ok" class="primary" id="pwOk">変更する</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- スタッフのアカウント（管理者だけ） -->
+<dialog id="usersDialog" class="wide-dlg">
+  <form method="dialog" id="usersForm">
+    <h3>スタッフのアカウント</h3>
+    <p class="sub-note">ここで作るのは「ログイン用」のアカウントです。表の右に出る担当者の名前は「設定」で別に管理します。</p>
+    <div class="users-wrap"><table class="users"><thead><tr><th>名前</th><th>ログインID</th><th>権限</th><th></th></tr></thead><tbody id="usersBody"></tbody></table></div>
+    <h4>アカウントを追加</h4>
+    <div class="form-grid">
+      <label>名前<input id="uName" placeholder="例：看護 太郎"></label>
+      <label>ログインID（半角英数字）<input id="uId" autocomplete="off"></label>
+      <label>権限<select id="uRole"><option value="viewer">閲覧のみ</option><option value="editor">編集</option><option value="admin">管理者</option></select></label>
+      <label>最初のパスワード（8文字以上）<input id="uPw" type="text" autocomplete="off"></label>
+    </div>
+    <div class="dlg-err" id="uErr"></div>
+    <div class="dlg-btns">
+      <button type="button" id="uAdd" class="primary">追加する</button>
+      <button value="cancel" formnovalidate>閉じる</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="tip" class="tip no-print" role="tooltip"></div>
 <div id="toast" class="toast no-print"></div>
 <script src="app.js"></script>
 </body>

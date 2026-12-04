@@ -16,6 +16,8 @@ const path = require('path');
 
 const store = require('./lib/store');
 const { normalizeRows } = require('./lib/mapping');
+const auth = require('./lib/auth');
+const os = require('os');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -91,8 +93,37 @@ function scheduler() {
 setInterval(scheduler, 20 * 1000);
 
 // ---- API ----
-async function api(req, res, parts) {
+async function api(req, res, parts, user, token) {
   const method = req.method;
+  const isAdmin = user.role === 'admin';
+  const canEdit = user.role === 'admin' || user.role === 'editor';
+  const deny = () => send(res, 403, { error: 'この操作をする権限がありません' });
+
+  // ---- 自分のアカウント ----
+  if (parts[0] === 'me' && method === 'GET') return send(res, 200, user);
+  if (parts[0] === 'password' && method === 'POST') {
+    const body = await readBody(req);
+    if (!auth.verifyById(user.id, body.current)) return send(res, 400, { error: '今のパスワードがちがいます' });
+    try { auth.setPassword(user.id, body.next); } catch (e) { return send(res, 400, { error: e.message }); }
+    res.setHeader('Set-Cookie', auth.cookieHeader(auth.createSession(user.id), auth.SESSION_HOURS * 3600));
+    return send(res, 200, { ok: true });
+  }
+  // ---- スタッフのアカウント管理（管理者だけ） ----
+  if (parts[0] === 'users') {
+    if (!isAdmin) return deny();
+    const id = parts[1];
+    try {
+      if (method === 'GET' && !id) return send(res, 200, auth.listUsers().map(auth.publicUser));
+      const body = method === 'GET' ? {} : await readBody(req);
+      if (method === 'POST' && !id) return send(res, 200, auth.createUser(body));
+      if (method === 'PUT' && id) return send(res, 200, auth.updateUser(id, body));
+      if (method === 'POST' && id && parts[2] === 'password') { auth.setPassword(id, body.password); return send(res, 200, { ok: true }); }
+      if (method === 'DELETE' && id) { if (id === user.id) return send(res, 400, { error: '自分のアカウントは削除できません' }); auth.deleteUser(id); return send(res, 200, { ok: true }); }
+    } catch (e) { return send(res, 400, { error: e.message }); }
+    return send(res, 404, { error: 'not found' });
+  }
+  if (method !== 'GET' && parts[0] === 'config' && !isAdmin) return deny();
+  if (method !== 'GET' && parts[0] === 'day' && !canEdit) return deny();
   if (parts[0] === 'config') {
     if (method === 'GET') return send(res, 200, store.loadConfig());
     if (method === 'PUT') {
@@ -187,10 +218,63 @@ function serveStatic(req, res) {
   fs.createReadStream(file).pipe(res);
 }
 
+// ---- ログイン（だれでも開ける部分） ----
+const PUBLIC_FILES = new Set(['/login.html', '/login.js', '/style.css']);
+const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+const clientIp = (req) => String(req.socket.remoteAddress || '');
+function logAccess(text) {
+  const line = `${new Date().toISOString()} ${text}\n`;
+  fs.appendFile(path.join(store.DATA_DIR, 'access.log'), line, () => {});
+}
+async function authApi(req, res, action) {
+  if (action === 'state' && req.method === 'GET') return send(res, 200, { hasUsers: auth.hasUsers(), local: isLocal(req) });
+  if (req.method !== 'POST') return send(res, 404, { error: 'not found' });
+  const body = await readBody(req);
+  if (action === 'setup') { // 最初の管理者は、サーバーのパソコンからだけ作れる
+    if (auth.hasUsers()) return send(res, 403, { error: 'すでにアカウントがあります' });
+    if (!isLocal(req)) return send(res, 403, { error: '最初の設定は、サーバーのパソコンで行ってください' });
+    try {
+      const u = auth.createUser({ ...body, role: 'admin' });
+      res.setHeader('Set-Cookie', auth.cookieHeader(auth.createSession(u.id), auth.SESSION_HOURS * 3600));
+      logAccess(`setup admin=${u.loginId}`);
+      return send(res, 200, u);
+    } catch (e) { return send(res, 400, { error: e.message }); }
+  }
+  if (action === 'login') {
+    const key = clientIp(req);
+    const wait = auth.lockedFor(key);
+    if (wait) return send(res, 429, { error: `何度もまちがえたため、${wait}分ほど待ってからもう一度お試しください` });
+    const u = auth.verify(body.loginId, body.password);
+    if (!u) { auth.recordFail(key); logAccess(`login-fail id=${String(body.loginId || '').slice(0, 32)} ip=${key}`); return send(res, 401, { error: 'ログインIDかパスワードがちがいます' }); }
+    auth.clearFails(key);
+    res.setHeader('Set-Cookie', auth.cookieHeader(auth.createSession(u.id), auth.SESSION_HOURS * 3600));
+    logAccess(`login id=${u.loginId} ip=${key}`);
+    return send(res, 200, auth.publicUser(u));
+  }
+  if (action === 'logout') {
+    auth.destroySession(auth.parseCookies(req).rb_session);
+    res.setHeader('Set-Cookie', auth.cookieHeader('', 0));
+    return send(res, 200, { ok: true });
+  }
+  return send(res, 404, { error: 'not found' });
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
-    if (url.pathname.startsWith('/api/')) return await api(req, res, url.pathname.slice(5).split('/').filter(Boolean));
+    const p = url.pathname;
+    // ほかのサイトからの書き換えを防ぐ（画面からの操作には必ずこの印が付く）
+    if (req.method !== 'GET' && req.headers['x-board'] !== '1') return send(res, 403, { error: '不正なリクエストです' });
+    if (p.startsWith('/api/auth/')) return await authApi(req, res, p.slice(10));
+    const token = auth.parseCookies(req).rb_session;
+    const user = auth.getSessionUser(token);
+    if (!user) {
+      if (p.startsWith('/api/')) return send(res, 401, { error: 'ログインが必要です' });
+      if (PUBLIC_FILES.has(p)) return serveStatic(req, res);
+      res.writeHead(302, { Location: '/login.html' }); return res.end();
+    }
+    if (p.startsWith('/api/')) return await api(req, res, p.slice(5).split('/').filter(Boolean), user, token);
+    if (p === '/login.html') { res.writeHead(302, { Location: '/' }); return res.end(); }
     serveStatic(req, res);
   } catch (e) {
     send(res, 500, { error: e.message });
@@ -202,6 +286,9 @@ const port = Number(process.env.PORT || cfg.port || 3939);
 const host = process.env.HOST || '0.0.0.0'; // 院内LANの別PC・iPadからも開けるように
 server.listen(port, host, () => {
   console.log(`処置室振り分けボード: http://localhost:${port}`);
+  const lan = Object.values(os.networkInterfaces()).flat().filter((x) => x && x.family === 'IPv4' && !x.internal).map((x) => `http://${x.address}:${port}`);
+  if (lan.length) console.log(`院内のほかのパソコン・iPadからは: ${lan.join('  ')}`);
+  if (!auth.hasUsers()) console.log('まだアカウントがありません。このパソコンで http://localhost:' + port + ' を開き、最初の管理者を作ってください。');
   console.log(`自動更新の時刻: ${(cfg.refreshTimes || []).join(', ')}`);
   if (process.env.NO_STARTUP_FETCH !== '1') {
     const d = store.loadDay(today());

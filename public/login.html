@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ログイン｜処置室 振り分け表</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #e4e8e3; color: #1d2320;
+         font: 16px/1.5 "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif; }
+  .box { width: min(400px, 92vw); background: #fff; border-radius: 12px; padding: 28px 26px; box-shadow: 0 8px 30px rgba(0,0,0,.12); }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 18px; color: #5b645e; font-size: 14px; }
+  label { display: block; font-size: 14px; margin-bottom: 12px; }
+  input { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid #c4c9cf; border-radius: 8px; margin-top: 4px; }
+  input:focus { outline: 3px solid #f0b400; outline-offset: 1px; }
+  button { width: 100%; font: inherit; font-weight: bold; padding: 12px; border: none; border-radius: 8px; background: #1d3f8f; color: #fff; cursor: pointer; margin-top: 6px; }
+  button:disabled { opacity: .6; }
+  .err { color: #c9302c; font-size: 14px; min-height: 1.5em; margin-top: 10px; }
+  .note { font-size: 13px; color: #5b645e; margin-top: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="box">
+  <h1>処置室 振り分け表</h1>
+  <p class="sub" id="sub">ログインしてください</p>
+
+  <form id="loginForm" hidden>
+    <label>ログインID<input id="loginId" autocomplete="username" required></label>
+    <label>パスワード<input id="password" type="password" autocomplete="current-password" required></label>
+    <button id="loginBtn">ログイン</button>
+    <div class="err" id="err" role="alert"></div>
+    <div class="note">ID・パスワードが分からないときは、管理者に聞いてください。</div>
+  </form>
+
+  <form id="setupForm" hidden>
+    <label>名前<input id="sName" required placeholder="例：受付 花子"></label>
+    <label>ログインID（半角英数字 3〜32文字）<input id="sId" autocomplete="username" required pattern="[A-Za-z0-9_.\-]{3,32}"></label>
+    <label>パスワード（8文字以上）<input id="sPw" type="password" autocomplete="new-password" required minlength="8"></label>
+    <label>パスワード（確認のためもう一度）<input id="sPw2" type="password" autocomplete="new-password" required minlength="8"></label>
+    <button id="setupBtn">管理者を作ってはじめる</button>
+    <div class="err" id="sErr" role="alert"></div>
+  </form>
+
+  <div id="remote" class="note" hidden>まだアカウントがありません。サーバーのパソコンでこの画面を開き、最初の管理者を作ってください。</div>
+</main>
+<script src="login.js"></script>
+</body>
+</html>
