@@ -27,6 +27,14 @@ button.pri{background:var(--accent);border-color:var(--accent);color:#fff}
 .grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .bar h1{font-size:20px;line-height:1.1;margin:0 6px 0 0;letter-spacing:-.01em}
 #dateIn{font:inherit;font-size:16px;min-height:40px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bar);color:var(--ink)}
+.who{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.who img{width:28px;height:28px;border-radius:50%}
+.who .role{font-size:12px;padding:1px 8px;border-radius:10px;background:#e6eefb;color:#1d3f8f}
+.who .role.ro{background:#fde8e7;color:#c9302c}
+body.ro .edit-only{display:none!important}
+body.ro .card,body.ro .chip{cursor:default}
+.gate{display:none;margin:10px max(16px,2vw) 0;padding:12px 14px;border-radius:8px;background:#c9302c;color:#fff;font-size:14px}
+.gate.on{display:block}
 .status{flex:1 1 260px;font-size:13px;color:var(--muted)}
 .status.err{color:var(--red);font-weight:700}
 .remind{display:none;margin:10px max(16px,2vw) 0;padding:10px 14px;border-radius:8px;background:#1d3f8f;color:#fff;font-size:14px;align-items:center;gap:12px;flex-wrap:wrap}
@@ -133,22 +141,24 @@ dialog label.chk{display:flex;gap:8px;align-items:center}
     <button id="next" aria-label="次の日">▶</button>
     <button id="today">今日</button>
   </div>
+  <div id="who" class="who" aria-live="polite"></div>
   <div id="status" class="status">読み込み中…</div>
   <div class="grp">
-    <button id="fetchBtn" class="pri">RESERVAから取り込む</button>
-    <button id="impBtn">貼り付け・CSV</button>
-    <button id="addBtn">手入力</button>
+    <button id="fetchBtn" class="pri edit-only">RESERVAから取り込む</button>
+    <button id="impBtn" class="edit-only">貼り付け・CSV</button>
+    <button id="addBtn" class="edit-only">手入力</button>
     <button id="printBtn" class="pri">印刷（A4横）</button>
     <button id="fitBtn">実寸で表示</button>
-    <button id="setBtn">設定</button>
+    <button id="setBtn" class="edit-only">設定</button>
   </div>
 </header>
-<div id="remind" class="remind"><span id="remindTx"></span><button id="remindBtn">今すぐ取り込む</button></div>
+<div id="gate" class="gate"></div>
+<div id="remind" class="remind edit-only"><span id="remindTx"></span><button id="remindBtn">今すぐ取り込む</button></div>
 <div id="preview" class="preview"><span id="previewTx">見本の予約（架空の名前）を表示しています。この表示は保存されません。</span><button id="previewOff">見本を閉じる</button></div>
 
 <section id="tray" class="tray">
   <div class="tray-h" id="trayH">未振り分け <span><span id="trayN">0</span>件</span>
-    <small>カードを処置室の列へドラッグ ／ 担当者名をカードへドラッグ（右の名前は消えません）／ 丸印をクリックで担当を外す ／ iPadはカード→見出し・名前の順にタップ</small></div>
+    <small class="edit-only">カードを処置室の列へドラッグ ／ 担当者名をカードへドラッグ（右の名前は消えません）／ 丸印をクリックで担当を外す ／ iPadはカード→見出し・名前の順にタップ</small></div>
   <div id="trayB" class="tray-b"></div>
 </section>
 
@@ -240,7 +250,7 @@ const DEFAULT_CFG = {
     .map((l, i) => { const [name, short] = l.split(','); return { name, short, color: PALETTE[i % PALETTE.length] }; })
 };
 
-const S = { db: null, cfg: structuredClone(DEFAULT_CFG), date: localDate(new Date()), day: emptyDay(), exists: false, unsub: null,
+const S = { ro: false, me: null, db: null, cfg: structuredClone(DEFAULT_CFG), date: localDate(new Date()), day: emptyDay(), exists: false, unsub: null,
   drag: null, dragId: null, sel: null, preview: false, fit: true, pendingRender: false, parsedRows: null, loaded: false };
 
 function localDate(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
@@ -355,7 +365,7 @@ function write(patch) {
     if (!S.exists) { await ref.set({ ...emptyDay(), ...S.day, updatedAt: new Date().toISOString() }); S.exists = true; }
     else await ref.update({ ...patch, updatedAt: new Date().toISOString() });
   }).catch((e) => {
-    if (e && e.code === 'invalid_argument' && S.exists) toast('保存できませんでした（このアプリへの書き込み権限がない可能性があります）', 5000);
+    if (e && e.code === 'invalid_argument') { setReadOnly(true); toast('保存できませんでした。閲覧のみの権限のため、変更はできません', 5000); }
     else if (e && e.code === 'quota_exceeded') toast('保存の上限に達しました。古い日のデータを減らす必要があります', 6000);
     else toast('保存できませんでした。もう一度お試しください', 4000);
   });
@@ -631,10 +641,13 @@ async function agentUI() {
 
 // ---------- 操作 ----------
 
-function place(id, room) { S.day.placements[id] = room ? { room, auto: false } : null; render(); write({ placements: { [id]: S.day.placements[id] } }); }
-function confirmPl(id) { const p = S.day.placements[id]; if (!p) return; p.auto = false; render(); write({ placements: { [id]: p } }); }
-function setStaff(id, list) { S.day.staffAssign[id] = [...new Set(list)]; render(); write({ staffAssign: { [id]: S.day.staffAssign[id] } }); }
+function canAct() { if (S.ro) { toast('閲覧のみの権限です。変更はできません'); return false; } return true; }
+function setReadOnly(on) { S.ro = !!on; document.body.classList.toggle('ro', S.ro); S.sel = null; whoUI(); render(); }
+function place(id, room) { if (!canAct()) return; S.day.placements[id] = room ? { room, auto: false } : null; render(); write({ placements: { [id]: S.day.placements[id] } }); }
+function confirmPl(id) { if (!canAct()) return; const p = S.day.placements[id]; if (!p) return; p.auto = false; render(); write({ placements: { [id]: p } }); }
+function setStaff(id, list) { if (!canAct()) return; S.day.staffAssign[id] = [...new Set(list)]; render(); write({ staffAssign: { [id]: S.day.staffAssign[id] } }); }
 async function delRes(r) {
+  if (!canAct()) return;
   if (!(await ask('予約の削除', `「${r.start} ${r.name} ${r.menu}」を表から削除しますか？`, '削除する'))) return;
   S.day.reservations = S.day.reservations.filter((x) => x.id !== r.id);
   S.day.placements[r.id] = null; S.day.staffAssign[r.id] = [];
@@ -697,12 +710,12 @@ function lanes(items) {
 function endDrag() { S.drag = null; S.dragId = null; document.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop')); if (S.pendingRender) { S.pendingRender = false; render(); } }
 function card(r) {
   const pl = S.day.placements[r.id], staff = S.day.staffAssign[r.id] || [];
-  const c = el('div', { class: ['card', pl && pl.auto && 'auto', (r.cancelled || r.missing) && 'cx', S.sel === r.id && 'sel'].filter(Boolean).join(' '), draggable: 'true',
+  const c = el('div', { class: ['card', pl && pl.auto && 'auto', (r.cancelled || r.missing) && 'cx', S.sel === r.id && 'sel'].filter(Boolean).join(' '), draggable: S.ro ? null : 'true',
     'aria-label': `${r.start} ${r.name} ${r.menu}` },
     el('div', { class: 'ct' },
       r.memberNo ? el('span', { class: 'no' }, r.memberNo) : null,
       r.web ? el('span', { class: 'web' }, 'web') : null,
-      pl && pl.auto ? el('span', { class: 'flag', title: 'クリックで確定', onclick: (e) => { e.stopPropagation(); confirmPl(r.id); } }, '仮') : null,
+      pl && pl.auto ? el('span', { class: 'flag', title: S.ro ? '仮置き' : 'クリックで確定', onclick: (e) => { e.stopPropagation(); if (!S.ro) confirmPl(r.id); } }, '仮') : null,
       r.cancelled ? el('span', { class: 'flag red' }, 'キャンセル') : null,
       r.missing ? el('span', { class: 'flag red', title: '前回の取り込みにはあったが、今回の一覧にはありません' }, '一覧から消えた') : null,
       el('span', { class: 'tm' }, r.start)),
@@ -710,7 +723,7 @@ function card(r) {
     el('div', { class: 'mn' }, r.menu),
     el('div', { class: 'cs' }, staff.map((n) => { const s = staffOf(n);
       return el('span', { class: 'bd', style: `color:${s.color}`, title: `${n}（クリックで外す）`, onclick: (e) => { e.stopPropagation(); setStaff(r.id, staff.filter((x) => x !== n)); } }, s.short || n); })),
-    (r.source === 'manual' || r.missing) ? el('span', { class: 'del', title: '削除', onclick: (e) => { e.stopPropagation(); delRes(r); } }, '✕') : null);
+    (r.source === 'manual' || r.missing) && !S.ro ? el('span', { class: 'del', title: '削除', onclick: (e) => { e.stopPropagation(); delRes(r); } }, '✕') : null);
   c.addEventListener('dragstart', (e) => { S.drag = 'res'; S.dragId = r.id; e.dataTransfer.setData('text/plain', 'res:' + r.id); e.dataTransfer.effectAllowed = 'move'; });
   c.addEventListener('dragend', endDrag);
   c.addEventListener('dragover', (e) => { if (S.drag === 'staff') { e.preventDefault(); e.stopPropagation(); c.classList.add('drop'); } });
@@ -720,7 +733,7 @@ function card(r) {
   c.addEventListener('mousemove', (e) => moveTip(e));
   c.addEventListener('mouseleave', hideTip);
   c.addEventListener('dragstart', hideTip);
-  c.addEventListener('click', () => { S.sel = S.sel === r.id ? null : r.id; render(); });
+  c.addEventListener('click', () => { if (S.ro) return; S.sel = S.sel === r.id ? null : r.id; render(); });
   return c;
 }
 function dropZone(node, room) {
@@ -817,15 +830,15 @@ function render() {
   const panel = el('div', { class: 'staff' }, el('h3', {}, '担当者'));
   const cnt = {}; Object.values(d.staffAssign).flat().forEach((n) => { if (n) cnt[n] = (cnt[n] || 0) + 1; });
   cfg.staff.forEach((s) => {
-    const chip = el('span', { class: 'chip' + (S.sel ? ' tap' : ''), draggable: 'true', style: `color:${s.color}`, title: '予約カードへドラッグ' }, s.name, cnt[s.name] ? el('span', { class: 'n' }, cnt[s.name]) : null);
+    const chip = el('span', { class: 'chip' + (S.sel ? ' tap' : ''), draggable: S.ro ? null : 'true', style: `color:${s.color}`, title: S.ro ? s.name : '予約カードへドラッグ' }, s.name, cnt[s.name] ? el('span', { class: 'n' }, cnt[s.name]) : null);
     chip.addEventListener('dragstart', (e) => { S.drag = 'staff'; S.dragId = s.name; e.dataTransfer.setData('text/plain', 'staff:' + s.name); e.dataTransfer.effectAllowed = 'copy'; });
     chip.addEventListener('dragend', endDrag);
     chip.addEventListener('click', () => { if (!S.sel) return; const cur = d.staffAssign[S.sel] || []; setStaff(S.sel, cur.includes(s.name) ? cur.filter((x) => x !== s.name) : [...cur, s.name]); });
-    const note = el('input', { class: 'snote', value: d.staffNotes[s.name] || '', 'aria-label': s.name + 'のメモ', title: 'その日のメモ（休み・早など）' });
+    const note = el('input', { class: 'snote', value: d.staffNotes[s.name] || '', 'aria-label': s.name + 'のメモ', title: 'その日のメモ（休み・早など）', readonly: S.ro || null });
     note.addEventListener('change', () => { d.staffNotes[s.name] = note.value.trim(); write({ staffNotes: { [s.name]: d.staffNotes[s.name] } }); });
     panel.append(el('div', { class: 'sr' }, chip, note));
   });
-  const memo = el('textarea', { class: 'memo', 'aria-label': '連絡メモ' }); memo.value = d.memo || '';
+  const memo = el('textarea', { class: 'memo', 'aria-label': '連絡メモ', readonly: S.ro || null }); memo.value = d.memo || '';
   memo.addEventListener('change', () => { d.memo = memo.value; write({ memo: d.memo }); });
   panel.append(el('div', { class: 'ml' }, 'メモ'), memo);
   $('#board').replaceChildren(ses, panel);
@@ -979,12 +992,33 @@ tray.addEventListener('dragleave', (e) => { if (!tray.contains(e.relatedTarget))
 tray.addEventListener('drop', (e) => { if (S.drag !== 'res') return; e.preventDefault(); const id = S.dragId; endDrag(); place(id, null); });
 $('#trayH').addEventListener('click', () => { if (S.sel) { const id = S.sel; S.sel = null; place(id, null); } });
 
+// ---------- ログイン（Claude のアカウント） ----------
+function whoUI() {
+  const w = $('#who'); w.replaceChildren();
+  if (!S.me) return;
+  if (S.me.id || S.me.name) {
+    w.append(el('img', { src: S.me.avatarUrl, alt: '' }), el('span', {}, (S.me.name || 'ログイン中') + ' さん'),
+      el('span', { class: 'role' + (S.ro ? ' ro' : '') }, S.me.isOwner ? '管理者' : S.ro ? '閲覧のみ' : '編集できる'));
+  }
+}
+async function initUser() {
+  const u = window.claude?.use ? await window.claude.use('user') : null;
+  if (!u) return;
+  S.me = await u.me();
+  const w = await u.can('data.write');
+  if (w === false) setReadOnly(true); else whoUI();
+}
+
 // ---------- 開始 ----------
 render(); status();
 (async () => {
   const db = window.claude?.use ? await window.claude.use('db') : null;
   S.db = db;
-  if (!db) { status(); startPreview(); return; }
+  if (!db) {
+    if (window.claude?.use) { const g = $('#gate'); g.textContent = 'このアプリを見るには、Claude にログインしてください。ログインしても見られない場合は、管理者に共有を頼んでください。（下は架空の見本です）'; g.classList.add('on'); }
+    status(); startPreview(); return;
+  }
+  await initUser();
   db.doc('control/fetch').onSnapshot((snap) => onControl(snap.exists ? snap.data() : null), () => {});
   initDesktop();
   db.doc('config/main').onSnapshot((snap) => {
