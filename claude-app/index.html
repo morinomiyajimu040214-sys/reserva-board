@@ -246,7 +246,8 @@ const DEFAULT_CFG = {
     {room:'r8',keywords:['CP','ION','EP','ケミカルピーリング','イオン導入','エレクトロポレーション']},{room:'r2',keywords:['ピコ','PS','取り放題']},
     {room:'dt',keywords:['HA','BTX','ボトックス','ヒアルロン','メソ','アート']},{room:'cs',keywords:['カウンセリング','カウセ','しみ','シミ']},
     {room:'r4',keywords:['サージ','ニキビ痕']},{room:'r3',keywords:['点滴','注射','デルマトロン']},{room:'r1',keywords:['粉瘤','紡錘','ピアス','Q']}],
-  staff: ['松尾,松','加藤み,み','加藤せ,せ','藤野,藤','筆,筆','正田,正','苗井,苗','小林,小','原,原','西塚,西','白石,白','中村,中']
+  // 実際の担当者名は公開しない：アプリの「設定」で入れたものが保存場所に残り、そちらが使われる
+  staff: ['スタッフA,A','スタッフB,B','スタッフC,C','スタッフD,D']
     .map((l, i) => { const [name, short] = l.split(','); return { name, short, color: PALETTE[i % PALETTE.length] }; })
 };
 
