@@ -1,0 +1,395 @@
+'use strict';
+// 処置室 振り分けボード（画面側）
+const $ = (s) => document.querySelector(s);
+const WD = ['日', '月', '火', '水', '木', '金', '土'];
+const S = { cfg: null, date: null, day: null, selected: null, dragKind: null, dragId: null, pollTimer: null };
+
+// ---------- 共通 ----------
+async function api(path, opts = {}) {
+  const res = await fetch('/api/' + path, {
+    method: opts.method || 'GET',
+    headers: { 'Content-Type': 'application/json' },
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+function toast(msg, ms = 2500) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms);
+}
+const toMin = (hm) => { const [h, m] = String(hm).split(':').map(Number); return h * 60 + (m || 0); };
+const toHM = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : String(c));
+  return e;
+}
+function fmtDate(date, withYear) {
+  const d = new Date(date + 'T00:00:00');
+  return `${withYear ? d.getFullYear() + '年' : ''}${d.getMonth() + 1}月${d.getDate()}日（${WD[d.getDay()]}）`;
+}
+function shiftDate(date, n) {
+  const d = new Date(date + 'T00:00:00'); d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+const staffOf = (name) => (S.cfg.staff || []).find((s) => s.name === name) || { name, short: name.slice(0, 2), color: '#555' };
+
+// ---------- 読み込み ----------
+async function loadDay(keepQuiet) {
+  const day = await api('day/' + S.date);
+  const changed = !S.day || S.day.version !== day.version || S.day.date !== day.date || S.day.fetching !== day.fetching;
+  S.day = day;
+  if (changed || !keepQuiet) render();
+  renderStatus();
+  schedulePoll();
+}
+function schedulePoll() {
+  clearTimeout(S.pollTimer);
+  S.pollTimer = setTimeout(async () => {
+    // ドラッグ中・入力中は画面を描き直さない
+    const busy = S.dragKind || (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName) && document.activeElement.closest('#sheet'));
+    if (!busy) await loadDay(true).catch(() => schedulePoll());
+    else schedulePoll();
+  }, S.day && S.day.fetching ? 3000 : 20000);
+}
+function renderStatus() {
+  const st = $('#fetchStatus');
+  const f = S.day.lastFetch;
+  st.className = 'fetch-status';
+  const btn = $('#refreshBtn');
+  btn.disabled = !!S.day.fetching;
+  btn.textContent = S.day.fetching ? '取り込み中…' : 'RESERVAから更新';
+  if (S.day.fetching) { st.classList.add('busy'); st.textContent = 'RESERVA から読み込んでいます…'; return; }
+  if (!f) { st.textContent = 'まだ取り込んでいません'; return; }
+  const t = new Date(f.at);
+  const when = `${t.getMonth() + 1}/${t.getDate()} ${toHM(t.getHours() * 60 + t.getMinutes())}`;
+  if (f.ok) st.textContent = `最終取り込み ${when}（${f.source}・${f.count}件 ／ ${f.message}）  自動更新: ${(S.cfg.refreshTimes || []).join('・')}`;
+  else { st.classList.add('err'); st.textContent = `取り込み失敗 ${when}：${f.message}`; }
+}
+
+// ---------- 描画 ----------
+function sessionOf(startMin) {
+  const ss = S.cfg.sessions;
+  let best = 0, bestDist = Infinity;
+  ss.forEach((s, i) => {
+    const a = toMin(s.start), b = toMin(s.end);
+    const dist = startMin < a ? a - startMin : startMin >= b ? startMin - b + 1 : 0;
+    if (dist < bestDist) { bestDist = dist; best = i; }
+  });
+  return best;
+}
+// 同じ列で時間が重なる予約を横に並べる
+function layoutLanes(items) {
+  items.sort((a, b) => a.s - b.s || a.e - b.e);
+  const lanesEnd = [];
+  let cluster = [], clusterEnd = -1;
+  const flush = () => { const n = Math.max(...cluster.map((x) => x.lane)) + 1; cluster.forEach((x) => (x.lanes = n)); cluster = []; lanesEnd.length = 0; };
+  for (const it of items) {
+    if (cluster.length && it.s >= clusterEnd) flush();
+    let lane = lanesEnd.findIndex((e) => e <= it.s);
+    if (lane < 0) { lane = lanesEnd.length; lanesEnd.push(it.e); } else lanesEnd[lane] = it.e;
+    it.lane = lane; cluster.push(it); clusterEnd = Math.max(clusterEnd, it.e);
+  }
+  if (cluster.length) flush();
+  return items;
+}
+
+function cardEl(r, inTray) {
+  const pl = S.day.placements[r.id];
+  const staff = S.day.staffAssign[r.id] || [];
+  const cls = ['card', pl && pl.auto && 'auto', r.cancelled && 'cancelled', r.missing && 'missing', S.selected === r.id && 'sel'].filter(Boolean).join(' ');
+  const card = el('div', {
+    class: cls, draggable: 'true', 'data-id': r.id,
+    title: [`${r.start}${r.end ? '〜' + r.end : ''}`, r.name, r.menu, r.note].filter(Boolean).join('\n')
+  },
+    el('div', { class: 'c-top' },
+      r.memberNo ? el('span', { class: 'no' }, r.memberNo) : null,
+      r.web ? el('span', { class: 'web' }, 'web') : null,
+      pl && pl.auto ? el('span', { class: 'flag', title: 'クリックで確定（自動の仮置き）', onclick: (e) => { e.stopPropagation(); confirmPlace(r.id); } }, '仮') : null,
+      r.cancelled ? el('span', { class: 'flag red' }, 'キャンセル') : null,
+      r.missing ? el('span', { class: 'flag red', title: '前回の取り込みにはあったが、今回の一覧にはありません' }, '一覧から消えた') : null,
+      el('span', { class: 'tm' }, r.start)
+    ),
+    el('div', { class: 'c-name' }, r.name || '（名前なし）'),
+    el('div', { class: 'c-menu' }, r.menu),
+    el('div', { class: 'c-staff' }, staff.map((n) => {
+      const s = staffOf(n);
+      return el('span', { class: 'badge', style: `color:${s.color}`, title: `${n}（クリックで外す）`, onclick: (e) => { e.stopPropagation(); setStaff(r.id, staff.filter((x) => x !== n)); } }, s.short || n);
+    })),
+    (r.source === 'manual' || r.missing) ? el('span', { class: 'del', title: 'この予約を削除', onclick: (e) => { e.stopPropagation(); deleteRes(r); } }, '✕') : null
+  );
+  // カードをドラッグ → 処置室へ
+  card.addEventListener('dragstart', (e) => {
+    S.dragKind = 'res'; S.dragId = r.id;
+    e.dataTransfer.setData('text/plain', 'res:' + r.id);
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  card.addEventListener('dragend', endDrag);
+  // 担当者をカードへドロップ
+  card.addEventListener('dragover', (e) => { if (S.dragKind === 'staff') { e.preventDefault(); e.stopPropagation(); card.classList.add('drop-ok'); } });
+  card.addEventListener('dragleave', () => card.classList.remove('drop-ok'));
+  card.addEventListener('drop', (e) => {
+    if (S.dragKind !== 'staff') return;
+    e.preventDefault(); e.stopPropagation();
+    const name = S.dragId; endDrag();
+    if (!staff.includes(name)) setStaff(r.id, [...staff, name]);
+  });
+  // タップで選択（iPad など、ドラッグしにくいとき用）
+  card.addEventListener('click', () => { S.selected = S.selected === r.id ? null : r.id; render(); });
+  return card;
+}
+
+function endDrag() {
+  S.dragKind = null; S.dragId = null;
+  document.querySelectorAll('.drop-ok').forEach((x) => x.classList.remove('drop-ok'));
+}
+
+function makeDropZone(node, room) {
+  node.addEventListener('dragover', (e) => { if (S.dragKind === 'res') { e.preventDefault(); node.classList.add('drop-ok'); } });
+  node.addEventListener('dragleave', (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop-ok'); });
+  node.addEventListener('drop', (e) => {
+    if (S.dragKind !== 'res') return;
+    e.preventDefault();
+    const id = S.dragId; endDrag();
+    place(id, room);
+  });
+}
+
+function render() {
+  const { cfg, day } = S;
+  const slotPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--slot')) || 60;
+  const slot = cfg.slotMinutes || 30;
+  const roomIds = new Set(cfg.rooms.map((x) => x.id));
+  const tray = [];
+  const cells = {}; // `${session}|${room}` → items
+
+  for (const r of day.reservations) {
+    const pl = day.placements[r.id];
+    if (!pl || !roomIds.has(pl.room)) { tray.push(r); continue; }
+    const s = toMin(r.start);
+    const dur = r.end ? Math.max(toMin(r.end) - s, 0) : (cfg.defaultDuration || slot);
+    const si = sessionOf(s);
+    (cells[si + '|' + pl.room] ||= []).push({ r, s, e: s + Math.max(dur, slot) });
+  }
+
+  // 未振り分け
+  const tb = $('#trayBody'); tb.replaceChildren();
+  $('#trayCount').textContent = tray.length;
+  if (!tray.length) tb.append(el('div', { class: 'tray-empty' }, 'すべて振り分け済みです'));
+  tray.forEach((r) => tb.append(cardEl(r, true)));
+
+  // ボード本体
+  const sessions = el('div', { class: 'sessions' });
+  cfg.sessions.forEach((ses, si) => {
+    const a = toMin(ses.start), b = toMin(ses.end);
+    const H = ((b - a) / slot) * slotPx;
+    const head = el('div', { class: 'srow head' }, el('div', { class: 'tcol' }, ses.label));
+    const body = el('div', { class: 'srow body', style: `height:${H}px` });
+    const times = (right) => {
+      const t = el('div', { class: 'tcol times' + (right ? ' right' : ''), style: `height:${H}px` });
+      for (let m = a; m < b; m += slot) t.append(el('div', { class: 'tl', style: `top:${((m - a) / slot) * slotPx}px` }, toHM(m) + '-'));
+      return t;
+    };
+    body.append(times(false));
+    cfg.rooms.forEach((room) => {
+      const h = el('div', { class: 'hcell' + (S.selected ? ' tap-ok' : '') }, el('b', {}, room.name), room.sub);
+      h.addEventListener('click', () => { if (S.selected) { const id = S.selected; S.selected = null; place(id, room.id); } });
+      head.append(h);
+      const col = el('div', { class: 'col', 'data-room': room.id });
+      makeDropZone(col, room.id);
+      for (const it of layoutLanes(cells[si + '|' + room.id] || [])) {
+        const c = cardEl(it.r);
+        const top = Math.max(0, ((it.s - a) / slot) * slotPx);
+        const height = Math.max(((it.e - it.s) / slot) * slotPx - 2, slotPx - 2);
+        const w = 100 / it.lanes;
+        c.style.cssText = `top:${top + 1}px;height:${Math.min(height, H - top - 1)}px;left:calc(${w * it.lane}% + 2px);width:calc(${w}% - 4px);right:auto;`;
+        col.append(c);
+      }
+      body.append(col);
+    });
+    head.append(el('div', { class: 'tcol' }));
+    body.append(times(true));
+    sessions.append(el('div', { class: 'session' }, head, body));
+  });
+
+  // 担当者パネル（ドラッグしても名前は消えない）
+  const panel = el('div', { class: 'staffpanel' }, el('h4', {}, '担当者'));
+  const counts = {};
+  Object.values(day.staffAssign).flat().forEach((n) => (counts[n] = (counts[n] || 0) + 1));
+  (cfg.staff || []).forEach((s) => {
+    const chip = el('span', { class: 'chip' + (S.selected ? ' tap-ok' : ''), draggable: 'true', style: `color:${s.color}`, title: '予約カードへドラッグして担当を設定' },
+      s.name, counts[s.name] ? el('span', { class: 'cnt' }, counts[s.name]) : null);
+    chip.addEventListener('dragstart', (e) => { S.dragKind = 'staff'; S.dragId = s.name; e.dataTransfer.setData('text/plain', 'staff:' + s.name); e.dataTransfer.effectAllowed = 'copy'; });
+    chip.addEventListener('dragend', endDrag);
+    chip.addEventListener('click', () => {
+      if (!S.selected) return;
+      const cur = day.staffAssign[S.selected] || [];
+      setStaff(S.selected, cur.includes(s.name) ? cur.filter((x) => x !== s.name) : [...cur, s.name]);
+    });
+    const note = el('input', { class: 'staff-note', value: day.staffNotes[s.name] || '', placeholder: '', title: 'その日のメモ（休み・早番など）' });
+    note.addEventListener('change', () => api(`day/${S.date}/staffnote`, { method: 'POST', body: { name: s.name, note: note.value.trim() } }).then((d) => { S.day = d; }));
+    panel.append(el('div', { class: 'staff-row' }, chip, note));
+  });
+  const memo = el('textarea', { class: 'day-memo', placeholder: '連絡メモ（例：業者アポ 13:00〜）' });
+  memo.value = day.memo || '';
+  memo.addEventListener('change', () => api(`day/${S.date}/memo`, { method: 'POST', body: { memo: memo.value } }).then((d) => { S.day = d; }));
+  panel.append(el('div', { class: 'memo-label' }, 'メモ'), memo);
+
+  $('#board').replaceChildren(sessions, panel);
+  const active = day.reservations.filter((r) => !r.cancelled && !r.missing);
+  const unplaced = tray.filter((r) => !r.cancelled && !r.missing).length;
+  $('#printWarn').textContent = unplaced ? `※未振り分けの予約が ${unplaced}件 あります` : '';
+  $('#footDate').textContent = `${fmtDate(S.date, true)}　予約 ${active.length}件`;
+  $('#dateLabel').textContent = fmtDate(S.date);
+  $('#dateInput').value = S.date;
+}
+
+// ---------- 操作 ----------
+async function place(id, room) {
+  S.day = await api(`day/${S.date}/place`, { method: 'POST', body: { id, room } });
+  render();
+}
+async function confirmPlace(id) {
+  S.day = await api(`day/${S.date}/confirm`, { method: 'POST', body: { id } });
+  render();
+}
+async function setStaff(id, staff) {
+  S.day = await api(`day/${S.date}/staff`, { method: 'POST', body: { id, staff } });
+  render();
+}
+async function deleteRes(r) {
+  if (!confirm(`「${r.start} ${r.name} ${r.menu}」を削除しますか？`)) return;
+  S.day = await api(`day/${S.date}/manual`, { method: 'DELETE', body: { id: r.id } });
+  render();
+}
+async function setDate(date) {
+  S.date = date; S.selected = null; S.day = null;
+  await loadDay();
+}
+
+// 未振り分け欄へ戻す
+const trayEl = $('#tray');
+trayEl.addEventListener('dragover', (e) => { if (S.dragKind === 'res') { e.preventDefault(); trayEl.classList.add('drop-ok'); } });
+trayEl.addEventListener('dragleave', (e) => { if (!trayEl.contains(e.relatedTarget)) trayEl.classList.remove('drop-ok'); });
+trayEl.addEventListener('drop', (e) => { if (S.dragKind !== 'res') return; e.preventDefault(); const id = S.dragId; endDrag(); place(id, null); });
+$('.tray-head').addEventListener('click', () => { if (S.selected) { const id = S.selected; S.selected = null; place(id, null); } });
+
+$('#prevDay').onclick = () => setDate(shiftDate(S.date, -1));
+$('#nextDay').onclick = () => setDate(shiftDate(S.date, 1));
+$('#todayBtn').onclick = async () => setDate((await api('today')).date);
+$('#dateInput').onchange = (e) => e.target.value && setDate(e.target.value);
+
+$('#refreshBtn').onclick = async () => {
+  await api(`day/${S.date}/refresh`, { method: 'POST' });
+  S.day.fetching = true; renderStatus(); schedulePoll();
+};
+
+// ---------- CSV 取り込み ----------
+function parseCSV(text) {
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+$('#csvInput').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  const buf = await file.arrayBuffer();
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('shift_jis').decode(buf); }
+  const table = parseCSV(text.replace(/^﻿/, ''));
+  if (table.length < 2) return toast('CSV に予約の行が見つかりませんでした');
+  const headers = table[0].map((h) => h.trim());
+  const rows = table.slice(1).map((r) => Object.fromEntries(headers.map((h, i) => [h, r[i] || ''])));
+  const out = await api(`day/${S.date}/import`, { method: 'POST', body: { rows } });
+  S.day = out.day; render(); renderStatus();
+  const found = Object.entries(out.columns).map(([k, v]) => `${k}=${v}`).join(' / ');
+  alert(`${fmtDate(S.date)} の予約を ${out.count}件 取り込みました（別の日などで対象外：${out.skipped}行）\n\n読み取った列：${found || 'なし'}`);
+};
+
+// ---------- 手入力 ----------
+$('#addBtn').onclick = () => {
+  const f = $('#addForm');
+  f.reset();
+  f.room.replaceChildren(el('option', { value: '' }, '（未振り分け）'), ...S.cfg.rooms.map((r) => el('option', { value: r.id }, r.name)));
+  $('#addDialog').showModal();
+};
+$('#addDialog').addEventListener('close', async () => {
+  if ($('#addDialog').returnValue !== 'ok') return;
+  const f = $('#addForm');
+  const body = { start: f.start.value, end: f.end.value, name: f.name.value.trim(), memberNo: f.memberNo.value.trim(), menu: f.menu.value.trim(), room: f.room.value, web: f.web.checked, note: f.note.value.trim() };
+  if (!body.start) return;
+  S.day = await api(`day/${S.date}/manual`, { method: 'POST', body });
+  render();
+});
+
+// ---------- 設定 ----------
+$('#settingsBtn').onclick = () => {
+  const c = S.cfg, f = $('#settingsForm');
+  f.staff.value = (c.staff || []).map((s) => [s.name, s.short || '', s.color || ''].join(',')).join('\n');
+  f.refreshTimes.value = (c.refreshTimes || []).join(', ');
+  f.sessions.value = c.sessions.map((s) => [s.label, s.start, s.end].join(',')).join('\n');
+  f.rooms.value = c.rooms.map((r) => [r.id, r.name, r.sub || ''].join(',')).join('\n');
+  f.rules.value = (c.rules || []).map((r) => `${r.room}: ${r.keywords.join(',')}`).join('\n');
+  f.autoAssign.checked = !!c.autoAssign;
+  f.listUrl.value = c.reserva.listUrl || '';
+  $('#settingsDialog').showModal();
+};
+const PALETTE = ['#7b4fa0', '#1f6fb2', '#c0392b', '#1e8449', '#b9770e', '#2e4053', '#a93226', '#117a65', '#6c3483', '#2874a6', '#935116', '#566573'];
+$('#settingsDialog').addEventListener('close', async () => {
+  if ($('#settingsDialog').returnValue !== 'ok') return;
+  const f = $('#settingsForm');
+  const lines = (t) => t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const splitC = (l) => l.split(/[,、，]/).map((x) => x.trim());
+  const staff = lines(f.staff.value).map((l, i) => { const [name, short, color] = splitC(l); return { name, short: short || name.slice(0, 2), color: color || PALETTE[i % PALETTE.length] }; });
+  const rooms = lines(f.rooms.value).map((l) => { const [id, name, ...sub] = splitC(l); return { id, name: name || id, sub: sub.join(',') }; });
+  const sessions = lines(f.sessions.value).map((l) => { const [label, start, end] = splitC(l); return { label, start, end }; }).filter((s) => /^\d{1,2}:\d{2}$/.test(s.start) && /^\d{1,2}:\d{2}$/.test(s.end));
+  const rules = lines(f.rules.value).map((l) => { const [room, kw = ''] = l.split(/[:：]/); return { room: room.trim(), keywords: splitC(kw).filter(Boolean) }; }).filter((r) => r.room && r.keywords.length);
+  const refreshTimes = splitC(f.refreshTimes.value).filter((t) => /^\d{1,2}:\d{2}$/.test(t)).map((t) => t.padStart(5, '0'));
+  if (!rooms.length || !sessions.length) return toast('処置室と時間帯は1つ以上必要です');
+  S.cfg = await api('config', { method: 'PUT', body: { staff, rooms, sessions, rules, refreshTimes, autoAssign: f.autoAssign.checked, reserva: { ...S.cfg.reserva, listUrl: f.listUrl.value.trim() } } });
+  render(); renderStatus();
+  toast('設定を保存しました');
+});
+
+// ---------- 印刷（A4横に1枚で収める） ----------
+function fitForPrint() {
+  const sheet = $('#sheet');
+  sheet.style.zoom = '';
+  const pxPerMm = 96 / 25.4;
+  const pageW = (297 - 12) * pxPerMm, pageH = (210 - 12) * pxPerMm;
+  const z = Math.min(pageW / sheet.scrollWidth, pageH / sheet.scrollHeight, 1) * 0.98;
+  document.documentElement.style.setProperty('--print-zoom', z.toFixed(3));
+}
+window.addEventListener('beforeprint', fitForPrint);
+$('#printBtn').onclick = () => {
+  const n = S.day.reservations.filter((r) => !S.day.placements[r.id] && !r.cancelled && !r.missing).length;
+  if (n && !confirm(`未振り分けの予約が ${n}件 あります。このまま印刷しますか？`)) return;
+  S.selected = null; render();
+  fitForPrint();
+  window.print();
+};
+
+// ---------- 開始 ----------
+(async () => {
+  S.cfg = await api('config');
+  const q = new URLSearchParams(location.search).get('date');
+  await setDate(q || (await api('today')).date);
+})();

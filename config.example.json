@@ -1,0 +1,51 @@
+{
+  "port": 3939,
+  "title": "処置室 振り分け表",
+  "refreshTimes": ["08:30", "12:45", "14:30"],
+  "slotMinutes": 30,
+  "defaultDuration": 30,
+  "autoAssign": true,
+  "nameField": "auto",
+  "sessions": [
+    { "label": "午前", "start": "10:00", "end": "13:00" },
+    { "label": "午後", "start": "15:00", "end": "18:30" }
+  ],
+  "rooms": [
+    { "id": "r0", "name": "処置室0", "sub": "" },
+    { "id": "r1", "name": "処置室1", "sub": "Q,粉瘤,紡錘形,ピアス" },
+    { "id": "r4", "name": "処置室4[点滴室1]", "sub": "サージ,ニキビ痕" },
+    { "id": "r2", "name": "処置室2", "sub": "ピコレーザー" },
+    { "id": "r3", "name": "処置室3", "sub": "ピアス,点滴,注射等" },
+    { "id": "cs", "name": "カウセ", "sub": "カウンセリング" },
+    { "id": "dt", "name": "点滴室", "sub": "HA,BTX,アート,メソセラピー" },
+    { "id": "r5", "name": "処置室5", "sub": "脱毛,HIFU" },
+    { "id": "r6", "name": "処置室6", "sub": "IPL,ダーマペン" },
+    { "id": "r7", "name": "処置室7", "sub": "ハイドラ,プラズマ" },
+    { "id": "r8", "name": "処置室8", "sub": "CP/ION/EP" }
+  ],
+  "rules": [
+    { "room": "r5", "keywords": ["脱毛", "HIFU", "ハイフ"] },
+    { "room": "r6", "keywords": ["IPL", "ダーマペン", "フォト"] },
+    { "room": "r7", "keywords": ["ハイドラ", "プラズマ"] },
+    { "room": "r8", "keywords": ["CP", "ION", "EP", "ケミカルピーリング", "イオン導入", "エレクトロポレーション"] },
+    { "room": "r2", "keywords": ["ピコ", "PS", "取り放題"] },
+    { "room": "dt", "keywords": ["HA", "BTX", "ボトックス", "ヒアルロン", "メソ", "アート"] },
+    { "room": "cs", "keywords": ["カウンセリング", "カウセ", "しみ", "シミ"] },
+    { "room": "r4", "keywords": ["サージ", "ニキビ痕"] },
+    { "room": "r3", "keywords": ["点滴", "注射", "デルマトロン"] },
+    { "room": "r1", "keywords": ["粉瘤", "紡錘", "ピアス", "Q"] }
+  ],
+  "staff": [
+    { "name": "スタッフA", "short": "A", "color": "#7b4fa0" },
+    { "name": "スタッフB", "short": "B", "color": "#1f6fb2" },
+    { "name": "スタッフC", "short": "C", "color": "#c0392b" }
+  ],
+  "reserva": {
+    "listUrl": "https://reserva.be/rsv/customers",
+    "loginUrl": "",
+    "headless": true,
+    "waitSelector": "table",
+    "loginSelectors": { "id": "", "password": "", "submit": "" },
+    "columns": {}
+  }
+}
