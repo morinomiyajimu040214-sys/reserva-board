@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>処置室 振り分け表</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="toolbar no-print">
+  <div class="tb-left">
+    <button id="prevDay" title="前の日">◀</button>
+    <input type="date" id="dateInput">
+    <button id="nextDay" title="次の日">▶</button>
+    <button id="todayBtn">今日</button>
+    <span id="dateLabel" class="date-label"></span>
+  </div>
+  <div class="tb-mid">
+    <span id="fetchStatus" class="fetch-status"></span>
+  </div>
+  <div class="tb-user">
+    <span id="who" class="who"></span>
+    <button id="usersBtn" class="admin-only">スタッフのアカウント</button>
+    <button id="pwBtn">パスワード変更</button>
+    <button id="logoutBtn">ログアウト</button>
+  </div>
+  <div class="tb-right">
+    <button id="refreshBtn" class="primary edit-only">RESERVAから更新</button>
+    <label class="btn edit-only">CSV取り込み<input type="file" id="csvInput" accept=".csv,text/csv" hidden></label>
+    <button id="addBtn" class="edit-only">予約を手入力</button>
+    <button id="printBtn" class="primary">印刷（A4横）</button>
+    <button id="settingsBtn" class="admin-only">設定</button>
+  </div>
+</header>
+
+<section id="tray" class="tray no-print">
+  <div class="tray-head">未振り分け <span id="trayCount">0</span>件
+    <span class="hint edit-only">カードを処置室の列へドラッグ ／ 担当者の名前をカードへドラッグ（名前は右に残ります）／ 担当の丸をクリックで外す</span>
+  </div>
+  <div id="trayBody" class="tray-body"></div>
+</section>
+
+<main id="sheetWrap">
+  <div id="sheet">
+    <div id="board" class="board"></div>
+    <div class="sheet-foot">
+      <span id="printWarn" class="print-warn"></span>
+      <span id="footDate" class="foot-date"></span>
+    </div>
+  </div>
+</main>
+
+<!-- 予約の手入力 -->
+<dialog id="addDialog">
+  <form method="dialog" id="addForm">
+    <h3>予約を手入力</h3>
+    <div class="form-grid">
+      <label>開始<input type="time" name="start" required step="300"></label>
+      <label>終了<input type="time" name="end" step="300"></label>
+      <label>名前（カナ）<input name="name"></label>
+      <label>番号<input name="memberNo"></label>
+      <label class="wide">メニュー<input name="menu"></label>
+      <label>処置室<select name="room"></select></label>
+      <label class="chk"><input type="checkbox" name="web"> web予約</label>
+      <label class="wide">備考<input name="note"></label>
+    </div>
+    <div class="dlg-btns">
+      <button value="cancel" formnovalidate>やめる</button>
+      <button value="ok" class="primary">追加する</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 設定 -->
+<dialog id="settingsDialog">
+  <form method="dialog" id="settingsForm">
+    <h3>設定</h3>
+    <label>担当者（1行に1人：名前,略称,色）<span class="sub">略称はカードの丸の中に出る文字です</span>
+      <textarea name="staff" rows="8"></textarea></label>
+    <label>自動更新の時刻（カンマ区切り、24時間表記）
+      <input name="refreshTimes" placeholder="08:30, 12:45, 14:30"></label>
+    <label>時間帯（1行に1つ：名前,開始,終了）
+      <textarea name="sessions" rows="2"></textarea></label>
+    <label>処置室（1行に1室：ID,名前,説明）<span class="sub">IDは変えないでください（振り分け済みの予約がずれます）。新しい部屋は新しいIDで追加します。</span>
+      <textarea name="rooms" rows="8"></textarea></label>
+    <label>自動の仮置きルール（1行に1つ：処置室ID: キーワード,キーワード）<span class="sub">メニュー名にキーワードが入っていると、その部屋に点線で仮置きします。</span>
+      <textarea name="rules" rows="8"></textarea></label>
+    <label class="chk"><input type="checkbox" name="autoAssign"> 新しい予約をメニュー名から自動で仮置きする</label>
+    <label>RESERVA 予約一覧のURL<span class="sub">{date} と書くと 2026-12-04 の形、{ymd} で 20261204 の形の日付に置き換わります</span>
+      <input name="listUrl"></label>
+    <div class="dlg-btns">
+      <button value="cancel" formnovalidate>やめる</button>
+      <button value="ok" class="primary">保存する</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- パスワード変更 -->
+<dialog id="pwDialog">
+  <form method="dialog" id="pwForm">
+    <h3>パスワード変更</h3>
+    <label>今のパスワード<input type="password" name="current" autocomplete="current-password" required></label>
+    <label>新しいパスワード（8文字以上）<input type="password" name="next" autocomplete="new-password" required minlength="8"></label>
+    <label>新しいパスワード（確認）<input type="password" name="next2" autocomplete="new-password" required minlength="8"></label>
+    <div class="dlg-err" id="pwErr"></div>
+    <div class="dlg-btns">
+      <button value="cancel" formnovalidate>やめる</button>
+      <button value="ok" class="primary" id="pwOk">変更する</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- スタッフのアカウント（管理者だけ） -->
+<dialog id="usersDialog" class="wide-dlg">
+  <form method="dialog" id="usersForm">
+    <h3>スタッフのアカウント</h3>
+    <p class="sub-note">ここで作るのは「ログイン用」のアカウントです。表の右に出る担当者の名前は「設定」で別に管理します。</p>
+    <div class="users-wrap"><table class="users"><thead><tr><th>名前</th><th>ログインID</th><th>権限</th><th></th></tr></thead><tbody id="usersBody"></tbody></table></div>
+    <h4>アカウントを追加</h4>
+    <div class="form-grid">
+      <label>名前<input id="uName" placeholder="例：看護 太郎"></label>
+      <label>ログインID（半角英数字）<input id="uId" autocomplete="off"></label>
+      <label>権限<select id="uRole"><option value="viewer">閲覧のみ</option><option value="editor">編集</option><option value="admin">管理者</option></select></label>
+      <label>最初のパスワード（8文字以上）<input id="uPw" type="text" autocomplete="off"></label>
+    </div>
+    <div class="dlg-err" id="uErr"></div>
+    <div class="dlg-btns">
+      <button type="button" id="uAdd" class="primary">追加する</button>
+      <button value="cancel" formnovalidate>閉じる</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="tip" class="tip no-print" role="tooltip"></div>
+<div id="toast" class="toast no-print"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -5,6 +5,7 @@
 | 版 | 場所 | 使い方 |
 |---|---|---|
 | **Claude 版（現在のメイン）** | `claude-app/index.html` | Claude のアプリ（アーティファクト）として公開して使います。データは Claude のアプリ用保存場所に入り、開いている全員の画面に同時に出ます。院内パソコン1台に「パソコンのアプリ」として入れると、そのパソコンが RESERVA から自動で取り込みます（設定 →「準備する（初回）」→「RESERVA にログイン」）。 |
+| **GitHub Pages 版** | 画面：`docs/`、データと処理：`gas/backend/Code.gs` | 画面は GitHub Pages で公開し、保存・ログイン・RESERVA の取り込みは GAS（Google Apps Script）が行います。準備は `gas/backend/README.md` を見てください。 |
 | 院内パソコン版 | このフォルダの残り（`server.js` など） | Node.js で院内パソコンに小さなサーバーを立てて使う版です。下に説明があります。 |
 
 Claude 版を直したときは、`claude-app/index.html` を Claude のアプリに公開し直してください。
