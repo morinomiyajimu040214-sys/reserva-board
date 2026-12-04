@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>処置室振り分け表</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap">
+<style>
+/* VOICE work: 受付の机に置く、毎日使う道具
+   IDEA 院内で毎朝手書きしている「処置室振り分け表」の用紙そのもの
+   PICTURE 用紙（午前・午後の2段、処置室の列、右に担当者）が画面の主役。カードはペン書きの文字
+   COLOUR 紙の白、青インク #1d3f8f、赤ペン #c9302c（担当の丸）、鉛筆の点線。周りは落ち着いた灰緑
+   TYPE 用紙の文字は Klee One（手書き風）、操作部分は Zen Kaku Gothic New
+   LAYOUT 上に細い操作バー → 未振り分け → 用紙。狭い画面では用紙だけ横にスクロール */
+:root{color-scheme:light dark;--bg:light-dark(#e4e8e3,#1b1f1c);--ink:light-dark(#1d2320,#e6ebe7);--bar:light-dark(#ffffff,#262b28);--line:light-dark(#cdd3ce,#3a413c);--muted:light-dark(#5b645e,#a5ada8);--accent:#1d3f8f;--red:#c9302c;--tray:light-dark(#fff8dc,#3a3520)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 "Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif;overflow-x:clip}
+button,.btn{font:inherit;font-size:14px;min-height:40px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bar);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+button:hover,.btn:hover{border-color:var(--muted)}
+button:focus-visible,.btn:focus-within,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #f0b400;outline-offset:1px}
+button.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.bar{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:8px max(16px,2vw);background:var(--bar);border-bottom:1px solid var(--line)}
+.grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.bar h1{font-size:20px;line-height:1.1;margin:0 6px 0 0;letter-spacing:-.01em}
+#dateIn{font:inherit;font-size:16px;min-height:40px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bar);color:var(--ink)}
+.status{flex:1 1 260px;font-size:13px;color:var(--muted)}
+.status.err{color:var(--red);font-weight:700}
+.remind{display:none;margin:10px max(16px,2vw) 0;padding:10px 14px;border-radius:8px;background:#1d3f8f;color:#fff;font-size:14px;align-items:center;gap:12px;flex-wrap:wrap}
+.remind.on{display:flex}
+.remind button{background:#fff;color:#1d3f8f;border-color:#fff}
+.preview{display:none;margin:10px max(16px,2vw) 0;padding:8px 14px;border-radius:8px;background:#f0b400;color:#222;font-size:13px;align-items:center;gap:12px;flex-wrap:wrap}
+.preview.on{display:flex}
+.tray{margin:10px max(16px,2vw) 0;padding:8px 12px 12px;border-radius:10px;background:var(--tray);border:1px solid color-mix(in srgb,#e0c34a 60%,transparent)}
+.tray.drop{outline:3px solid #f0b400}
+.tray-h{font-weight:700;font-size:15px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;cursor:default}
+.tray-h small{font-weight:400;font-size:13px;color:var(--muted)}
+.tray-b{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;min-height:44px}
+.tray-b .card{position:relative;width:140px;height:70px;left:auto;top:auto}
+.empty{font-size:13px;color:var(--muted);padding:10px 0}
+.empty button{margin:6px 6px 0 0}
+.wrap{padding:12px max(16px,2vw) 28px;overflow-x:auto}
+.sheet-box{display:inline-block;background:#fff;color:#1d2320;padding:16px 18px 10px;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.15),0 8px 24px rgba(0,0,0,.08)}
+dialog{border:none;border-radius:12px;padding:18px 20px;width:min(680px,94vw);background:var(--bar);color:var(--ink);box-shadow:0 12px 40px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+dialog h2{font-size:20px;margin:0 0 10px}
+dialog label{display:block;font-size:14px;margin-bottom:10px}
+dialog .sub{display:block;font-size:13px;color:var(--muted)}
+dialog input:not([type=checkbox]):not([type=file]),dialog select,dialog textarea{width:100%;font:inherit;font-size:16px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;margin-top:3px;background:var(--bg);color:var(--ink)}
+dialog textarea{font-size:13px}
+dialog label.chk{display:flex;gap:8px;align-items:center}
+.fg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+.fg .w{grid-column:1/-1}
+.btns{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:8px}
+.pv{font-size:13px;padding:8px 10px;border-radius:6px;background:var(--bg);margin:6px 0;white-space:pre-wrap}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#222;color:#fff;padding:9px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60;max-width:92vw}
+.toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+@media(max-width:600px){.fg{grid-template-columns:minmax(0,1fr)}.bar h1{font-size:17px}}
+</style>
+<style id="sheetcss">
+.sheet{font-family:"Klee One","Zen Kaku Gothic New",sans-serif;color:#1d2320;position:relative}
+.board{display:flex;align-items:stretch}
+.sessions{display:flex;flex-direction:column;gap:16px}
+.srow{display:flex}
+.hc{width:112px;height:48px;text-align:center;font-family:"Zen Kaku Gothic New",sans-serif;font-size:10px;line-height:1.25;padding-top:4px;color:#333}
+.hc b{display:block;font-size:12px;color:#111}
+.hc.tap{background:#e6eefb;cursor:pointer}
+.tc{width:56px;flex:none;position:relative}
+.head .tc{height:48px;font-family:"Zen Kaku Gothic New",sans-serif;font-size:11px;font-weight:700;padding-top:4px}
+.tl{position:absolute;left:6px;font-family:"Zen Kaku Gothic New",sans-serif;font-size:11px;color:#333}
+.tc.r .tl{left:10px}
+.col{width:112px;flex:none;position:relative;border-left:2px dotted #9a9a9a;background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 59px,#efefef 59px,#efefef 60px)}
+.col.last{border-right:2px dotted #9a9a9a}
+.col.drop{background-color:#e6eefb}
+.card{position:absolute;left:2px;right:2px;background:#fff;border:1.5px solid #1d3f8f;border-radius:7px;padding:2px 4px 15px;font-size:11px;line-height:1.25;overflow:hidden;cursor:grab;user-select:none;color:#1d3f8f}
+.card.auto{border-style:dashed;border-color:#8ea3c9}
+.card.sel{outline:3px solid #f0b400}
+.card.drop{outline:3px solid #2e8b57}
+.card.cx{color:#999;border-color:#bbb;text-decoration:line-through}
+.ct{display:flex;flex-wrap:wrap;gap:1px 4px;align-items:baseline}
+.no{font-size:11px}
+.web{font-size:10px;font-weight:600;color:#1d3f8f}
+.tm{margin-left:auto;font-family:"Zen Kaku Gothic New",sans-serif;font-size:10px;color:#777}
+.nm{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#14306f}
+.mn{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#222}
+.flag{white-space:nowrap;font-family:"Zen Kaku Gothic New",sans-serif;font-size:9px;color:#fff;background:#8ea3c9;border-radius:3px;padding:0 3px;cursor:pointer;text-decoration:none}
+.flag.red{background:#c9302c}
+.del{position:absolute;top:0;right:2px;font-size:12px;color:#c9302c;cursor:pointer;display:none;text-decoration:none}
+.card:hover .del{display:block}
+.cs{position:absolute;right:3px;bottom:2px;display:flex;gap:2px}
+.bd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 3px;border-radius:9px;border:1.6px solid currentColor;font-size:10px;font-weight:600;background:#fff;cursor:pointer;text-decoration:none}
+.staff{width:150px;flex:none;padding-left:10px;display:flex;flex-direction:column}
+.staff h3{margin:4px 0 6px;font-family:"Zen Kaku Gothic New",sans-serif;font-size:12px}
+.sr{display:flex;align-items:center;gap:3px;margin-bottom:3px}
+.chip{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:12px;border:1.6px solid currentColor;font-size:14px;font-weight:600;background:#fff;cursor:grab;white-space:nowrap}
+.chip.tap{background:#fff6d6}
+.chip .n{font-size:10px;font-weight:400;color:#666}
+.snote{width:56px;font:inherit;font-size:12px;border:none;border-bottom:1px dotted #bbb;padding:1px 2px;color:#c9302c;background:transparent}
+.ml{font-family:"Zen Kaku Gothic New",sans-serif;font-size:12px;font-weight:700;margin-top:10px}
+.memo{flex:1;min-height:160px;width:100%;font:inherit;font-size:13px;color:#c9302c;border:1px dotted #bbb;resize:vertical;padding:4px;background:transparent;white-space:pre-wrap}
+.foot{display:flex;justify-content:space-between;align-items:flex-end;padding-top:6px;font-family:"Zen Kaku Gothic New",sans-serif}
+.fd{font-size:18px;font-weight:700;letter-spacing:1px}
+.warn{font-size:11px;color:#c9302c}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="grp">
+    <h1>処置室振り分け表</h1>
+    <button id="prev" aria-label="前の日">◀</button>
+    <input type="date" id="dateIn" aria-label="日付">
+    <button id="next" aria-label="次の日">▶</button>
+    <button id="today">今日</button>
+  </div>
+  <div id="status" class="status">読み込み中…</div>
+  <div class="grp">
+    <button id="impBtn" class="pri">予約を取り込む</button>
+    <button id="addBtn">手入力</button>
+    <button id="printBtn" class="pri">印刷用ファイル（A4横）</button>
+    <button id="fitBtn">実寸で表示</button>
+    <button id="setBtn">設定</button>
+  </div>
+</header>
+<div id="remind" class="remind"><span id="remindTx"></span><button id="remindBtn">今すぐ取り込む</button></div>
+<div id="preview" class="preview"><span id="previewTx">見本の予約（架空の名前）を表示しています。この表示は保存されません。</span><button id="previewOff">見本を閉じる</button></div>
+
+<section id="tray" class="tray">
+  <div class="tray-h" id="trayH">未振り分け <span><span id="trayN">0</span>件</span>
+    <small>カードを処置室の列へドラッグ ／ 担当者名をカードへドラッグ（右の名前は消えません）／ 丸印をクリックで担当を外す ／ iPadはカード→見出し・名前の順にタップ</small></div>
+  <div id="trayB" class="tray-b"></div>
+</section>
+
+<main class="wrap" id="wrap">
+  <div class="sheet-box" id="sheetBox">
+    <div class="sheet" id="sheet">
+      <div class="board" id="board"></div>
+      <div class="foot"><span class="warn" id="warn"></span><span class="fd" id="fd"></span></div>
+    </div>
+  </div>
+</main>
+
+<dialog id="impDlg">
+  <form method="dialog" id="impForm">
+    <h2>予約を取り込む</h2>
+    <label>RESERVA の予約一覧を選んでコピー（Ctrl+C）し、ここに貼り付け（Ctrl+V）<span class="sub">見出しの行（予約日時・お名前・メニューなど）も一緒にコピーしてください。</span>
+      <textarea id="pasteBox" rows="7" placeholder="ここに貼り付け"></textarea></label>
+    <label>または CSV ファイルを選ぶ<input type="file" id="csvIn" accept=".csv,.txt,text/csv"></label>
+    <div id="impPv" class="pv">まだ読み取っていません</div>
+    <div class="btns"><button value="cancel" formnovalidate>やめる</button><button value="ok" class="pri" id="impOk" disabled>この内容で取り込む</button></div>
+  </form>
+</dialog>
+
+<dialog id="addDlg">
+  <form method="dialog" id="addForm">
+    <h2>予約を手入力</h2>
+    <div class="fg">
+      <label>開始<input type="time" id="aStart" name="start" required step="300"></label>
+      <label>終了<input type="time" id="aEnd" name="end" step="300"></label>
+      <label>名前（カナ）<input id="aName" name="name"></label>
+      <label>番号<input id="aNo" name="no"></label>
+      <label class="w">メニュー<input id="aMenu" name="menu"></label>
+      <label>処置室<select id="aRoom" name="room"></select></label>
+      <label class="chk"><input type="checkbox" id="aWeb" name="web"> web予約</label>
+    </div>
+    <div class="btns"><button value="cancel" formnovalidate>やめる</button><button value="ok" class="pri">追加する</button></div>
+  </form>
+</dialog>
+
+<dialog id="setDlg">
+  <form method="dialog" id="setForm">
+    <h2>設定</h2>
+    <label>担当者（1行に1人：名前,略称,色）<span class="sub">略称はカードの丸の中に出る文字です。色は #c9302c の形、空欄なら自動。</span><textarea id="sStaff" rows="8"></textarea></label>
+    <label>取り込みのお知らせ時刻（カンマ区切り）<span class="sub">この時刻を過ぎてまだ取り込んでいないと、画面上部にお知らせが出ます。</span><input id="sTimes"></label>
+    <label>時間帯（1行に1つ：名前,開始,終了）<textarea id="sSes" rows="2"></textarea></label>
+    <label>処置室（1行に1室：ID,名前,説明）<span class="sub">IDは変えないでください（振り分け済みの予約がずれます）。</span><textarea id="sRooms" rows="8"></textarea></label>
+    <label>自動の仮置きルール（1行：処置室ID: キーワード,キーワード）<textarea id="sRules" rows="8"></textarea></label>
+    <label class="chk"><input type="checkbox" id="sAuto"> 新しい予約をメニュー名から点線で仮置きする</label>
+    <div class="btns"><button value="cancel" formnovalidate>やめる</button><button value="ok" class="pri">保存する</button></div>
+  </form>
+</dialog>
+
+<dialog id="askDlg">
+  <form method="dialog"><h2 id="askT">確認</h2><p id="askM"></p>
+  <div class="btns"><button value="cancel">やめる</button><button value="ok" class="pri" id="askOk">OK</button></div></form>
+</dialog>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script>
+{
+const $ = (s) => document.querySelector(s);
+const WD = ['日','月','火','水','木','金','土'];
+const SLOT_PX = 60;
+const PALETTE = ['#7b3fa0','#1d3f8f','#c9302c','#1e7d4a','#b5730c','#2e4053','#a8326e','#117a65','#5b3b8c','#2874a6','#8a5a1e','#4d5d6c'];
+const DEFAULT_CFG = {
+  refreshTimes: ['08:30','12:45','14:30'], slotMinutes: 30, defaultDuration: 30, autoAssign: true,
+  sessions: [{label:'午前',start:'10:00',end:'13:00'},{label:'午後',start:'15:00',end:'18:30'}],
+  rooms: [
+    {id:'r0',name:'処置室0',sub:''},{id:'r1',name:'処置室1',sub:'Q,粉瘤,紡錘形,ピアス'},{id:'r4',name:'処置室4[点滴室1]',sub:'サージ,ニキビ痕'},
+    {id:'r2',name:'処置室2',sub:'ピコレーザー'},{id:'r3',name:'処置室3',sub:'ピアス,点滴,注射等'},{id:'cs',name:'カウセ',sub:'カウンセリング'},
+    {id:'dt',name:'点滴室',sub:'HA,BTX,アート,メソセラピー'},{id:'r5',name:'処置室5',sub:'脱毛,HIFU'},{id:'r6',name:'処置室6',sub:'IPL,ダーマペン'},
+    {id:'r7',name:'処置室7',sub:'ハイドラ,プラズマ'},{id:'r8',name:'処置室8',sub:'CP/ION/EP'}],
+  rules: [
+    {room:'r5',keywords:['脱毛','HIFU','ハイフ']},{room:'r6',keywords:['IPL','ダーマペン','フォト']},{room:'r7',keywords:['ハイドラ','プラズマ']},
+    {room:'r8',keywords:['CP','ION','EP','ケミカルピーリング','イオン導入','エレクトロポレーション']},{room:'r2',keywords:['ピコ','PS','取り放題']},
+    {room:'dt',keywords:['HA','BTX','ボトックス','ヒアルロン','メソ','アート']},{room:'cs',keywords:['カウンセリング','カウセ','しみ','シミ']},
+    {room:'r4',keywords:['サージ','ニキビ痕']},{room:'r3',keywords:['点滴','注射','デルマトロン']},{room:'r1',keywords:['粉瘤','紡錘','ピアス','Q']}],
+  staff: ['松尾,松','加藤み,み','加藤せ,せ','藤野,藤','筆,筆','正田,正','苗井,苗','小林,小','原,原','西塚,西','白石,白','中村,中']
+    .map((l, i) => { const [name, short] = l.split(','); return { name, short, color: PALETTE[i % PALETTE.length] }; })
+};
+
+const S = { db: null, cfg: structuredClone(DEFAULT_CFG), date: localDate(new Date()), day: emptyDay(), exists: false, unsub: null,
+  drag: null, dragId: null, sel: null, preview: false, fit: true, pendingRender: false, parsedRows: null, loaded: false };
+
+function localDate(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function shift(date, n) { const [y,m,d] = date.split('-').map(Number); return localDate(new Date(y, m-1, d+n)); }
+function fmtDate(date, y) { const [Y,M,D] = date.split('-').map(Number); const w = WD[new Date(Y, M-1, D).getDay()]; return `${y ? Y + '年' : ''}${M}月${D}日（${w}）`; }
+function emptyDay() { return { reservations: [], placements: {}, staffAssign: {}, staffNotes: {}, memo: '', lastImport: null }; }
+const toMin = (hm) => { const [h, m] = String(hm).split(':').map(Number); return h * 60 + (m || 0); };
+const toHM = (m) => `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : String(c));
+  return e;
+}
+function toast(msg, ms = 2800) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms); }
+function ask(title, msg, okLabel = 'OK') {
+  return new Promise((res) => { const d = $('#askDlg'); $('#askT').textContent = title; $('#askM').textContent = msg; $('#askOk').textContent = okLabel;
+    d.returnValue = ''; d.showModal(); d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }); });
+}
+const staffOf = (n) => S.cfg.staff.find((s) => s.name === n) || { name: n, short: n.slice(0, 2), color: '#555' };
+
+// ---------- 一覧の読み取り（見出し → 項目） ----------
+const COLS = {
+  id:['予約番号','予約ID','予約No','予約NO','受付番号'], end:['終了時間','終了日時','終了'],
+  datetime:['予約日時','利用日時','来店日時','日時','予約日','利用日'], start:['開始時間','開始日時','予約時間','開始','時間'],
+  kana:['フリガナ','ふりがな','カナ','セイメイ'], name:['氏名','お名前','名前','顧客名','お客様名','予約者','会員名'],
+  menu:['メニュー','コース','予約内容','サービス','プラン'], status:['ステータス','予約状況','状態'],
+  memberNo:['診察券番号','カルテ番号','患者番号','会員番号','顧客番号','会員ID'], route:['予約経路','受付経路','受付方法','予約元','経路'], note:['備考','メモ','要望','コメント']
+};
+const clean = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+function resolveCols(headers) {
+  const cols = {}, used = new Set();
+  for (const pass of ['exact','partial']) for (const k of Object.keys(COLS)) {
+    if (cols[k]) continue;
+    for (const c of COLS[k]) { const h = headers.find((x) => !used.has(x) && (pass === 'exact' ? x === c : x.includes(c))); if (h) { cols[k] = h; used.add(h); break; } }
+  }
+  return cols;
+}
+function hash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(16); }
+function parseDate(t) {
+  let m = t.match(/(\d{4})\s*[\/\-年.]\s*(\d{1,2})\s*[\/\-月.]\s*(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+  m = t.match(/(?:^|[^\d])(\d{1,2})\s*[\/月]\s*(\d{1,2})日?/); if (m) return `????-${m[1].padStart(2,'0')}-${m[2].padStart(2,'0')}`;
+  return null;
+}
+function parseTimes(t) { const out = [], re = /(\d{1,2})\s*[:：時]\s*(\d{2})/g; let m; while ((m = re.exec(t))) { if (+m[1] < 24 && +m[2] < 60) out.push(`${m[1].padStart(2,'0')}:${m[2]}`); } return out; }
+function normalizeRows(rows, date) {
+  const headers = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+  const cols = resolveCols(headers);
+  const g = (r, k) => cols[k] ? clean(r[cols[k]]) : '';
+  const out = []; let skipped = 0;
+  for (const r of rows) {
+    const dt = g(r,'datetime'), st = g(r,'start'), en = g(r,'end');
+    const times = parseTimes([dt, st].filter(Boolean).join(' ')), d = parseDate(dt) || parseDate(st);
+    if (d && (d.startsWith('????') ? d.slice(5) !== date.slice(5) : d !== date)) { skipped++; continue; }
+    if (!times[0]) { skipped++; continue; }
+    const name = (g(r,'kana') || g(r,'name')).replace(/\s*様$/, ''), menu = g(r,'menu'), idRaw = g(r,'id');
+    out.push({ id: idRaw ? 'R' + idRaw.replace(/[^\w-]/g, '') : 'H' + hash([date, times[0], name, menu].join('|')),
+      start: times[0], end: parseTimes(en)[0] || times[1] || '', name, menu, memberNo: g(r,'memberNo'), note: g(r,'note'),
+      web: /web|ネット|オンライン|インターネット|ＷＥＢ/i.test(g(r,'route')), cancelled: /キャンセル|取消|取り消し/.test(g(r,'status')) });
+  }
+  return { list: out, cols, skipped };
+}
+function suggestRoom(menu) {
+  for (const r of S.cfg.rules || []) for (const kw of r.keywords || []) {
+    if (!kw) continue;
+    if (/^[A-Za-z]{1,4}$/.test(kw) ? new RegExp(`(^|[^A-Za-z])${kw}([^A-Za-z]|$)`, 'i').test(menu) : String(menu).includes(kw)) return r.room;
+  }
+  return null;
+}
+function parseDelimited(text) {
+  const delim = /\t/.test(text.split('\n')[0]) ? '\t' : ',';
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i+1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"' && f === '') q = true;
+    else if (c === delim) { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i+1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  const t = rows.filter((r) => r.some((x) => x.trim()));
+  if (t.length < 2) return [];
+  const h = t[0].map(clean);
+  return t.slice(1).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i] || ''])));
+}
+function rowsFromHTML(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const tx = (n) => clean(n.textContent);
+  const tables = [...doc.querySelectorAll('table')].map((t) => {
+    const trs = [...t.querySelectorAll('tr')]; if (trs.length < 2) return null;
+    const headers = [...trs[0].querySelectorAll('th,td')].map(tx);
+    const rows = trs.slice(1).map((tr) => { const c = [...tr.querySelectorAll('th,td')].map(tx); const o = {}; headers.forEach((h, i) => { if (h) o[h] = c[i] || ''; }); return o; })
+      .filter((o) => Object.values(o).some(Boolean));
+    const score = Object.keys(resolveCols(headers)).length * 1000 + rows.length;
+    return { rows, score };
+  }).filter(Boolean).sort((a, b) => b.score - a.score);
+  return tables[0] ? tables[0].rows : [];
+}
+
+// ---------- 保存（Claude のデータ置き場） ----------
+let chain = Promise.resolve();
+function write(patch) {
+  if (S.preview || !S.db) return;
+  const ref = S.db.doc('days/' + S.date);
+  chain = chain.then(async () => {
+    if (!S.exists) { await ref.set({ ...emptyDay(), ...S.day, updatedAt: new Date().toISOString() }); S.exists = true; }
+    else await ref.update({ ...patch, updatedAt: new Date().toISOString() });
+  }).catch((e) => {
+    if (e && e.code === 'invalid_argument' && S.exists) toast('保存できませんでした（このアプリへの書き込み権限がない可能性があります）', 5000);
+    else if (e && e.code === 'quota_exceeded') toast('保存の上限に達しました。古い日のデータを減らす必要があります', 6000);
+    else toast('保存できませんでした。もう一度お試しください', 4000);
+  });
+  return chain;
+}
+function subscribeDay() {
+  if (S.unsub) S.unsub();
+  S.day = emptyDay(); S.exists = false; S.loaded = false; render(); status();
+  if (!S.db) return;
+  const timer = setTimeout(() => { if (!S.loaded) setStatus('データに接続できません。通信を確認してください', true); }, 10000);
+  S.unsub = S.db.doc('days/' + S.date).onSnapshot((snap) => {
+    if (!snap.metadata.fromCache) { clearTimeout(timer); S.loaded = true; }
+    S.exists = snap.exists;
+    if (S.preview) return;
+    S.day = snap.exists ? { ...emptyDay(), ...structuredClone(snap.data()) } : emptyDay();
+    if (S.drag) S.pendingRender = true; else render();
+    status();
+  }, () => { clearTimeout(timer); setStatus('データの読み込みが止まりました。画面を開き直してください', true); });
+}
+
+// ---------- 取り込み（振り分け・担当は残す） ----------
+function merge(list, source) {
+  const d = S.day, byId = new Map(d.reservations.map((r) => [r.id, r])), seen = new Set(), newPl = {};
+  let added = 0, missing = 0;
+  const before = d.reservations.filter((r) => r.source !== 'manual' && !r.missing).length;
+  if (!list.length && before) return { error: `今回は0件でした（前回は${before}件）。貼り付けた内容を確認してください。前回の内容のままにしています。` };
+  for (const r of list) {
+    seen.add(r.id);
+    const old = byId.get(r.id);
+    if (old) Object.assign(old, r, { source, missing: false });
+    else {
+      d.reservations.push({ ...r, source, missing: false }); added++;
+      if (S.cfg.autoAssign && !d.placements[r.id]) { const room = suggestRoom(r.menu); if (room && S.cfg.rooms.some((x) => x.id === room)) newPl[r.id] = d.placements[r.id] = { room, auto: true }; }
+    }
+  }
+  for (const r of d.reservations) if (r.source !== 'manual' && !seen.has(r.id)) { r.missing = true; missing++; }
+  d.reservations.sort((a, b) => a.start.localeCompare(b.start));
+  d.lastImport = { at: new Date().toISOString(), source, count: list.length, message: `新規${added}件・一覧から消えた${missing}件` };
+  write({ reservations: d.reservations, placements: newPl, lastImport: d.lastImport });
+  return { added, missing };
+}
+
+// ---------- 操作 ----------
+function place(id, room) { S.day.placements[id] = room ? { room, auto: false } : null; render(); write({ placements: { [id]: S.day.placements[id] } }); }
+function confirmPl(id) { const p = S.day.placements[id]; if (!p) return; p.auto = false; render(); write({ placements: { [id]: p } }); }
+function setStaff(id, list) { S.day.staffAssign[id] = [...new Set(list)]; render(); write({ staffAssign: { [id]: S.day.staffAssign[id] } }); }
+async function delRes(r) {
+  if (!(await ask('予約の削除', `「${r.start} ${r.name} ${r.menu}」を表から削除しますか？`, '削除する'))) return;
+  S.day.reservations = S.day.reservations.filter((x) => x.id !== r.id);
+  S.day.placements[r.id] = null; S.day.staffAssign[r.id] = [];
+  render(); write({ reservations: S.day.reservations, placements: { [r.id]: null }, staffAssign: { [r.id]: [] } });
+}
+
+// ---------- 状態表示・お知らせ ----------
+function setStatus(t, err) { const s = $('#status'); s.textContent = t; s.classList.toggle('err', !!err); }
+function status() {
+  if (S.preview) return setStatus('見本を表示中（保存されません）');
+  if (!S.db) return setStatus('このページを Claude で開くと、保存と共有ができます', true);
+  const f = S.day.lastImport;
+  if (!f) setStatus(S.loaded ? 'この日はまだ取り込んでいません' : '読み込み中…');
+  else { const t = new Date(f.at); setStatus(`最終取り込み ${t.getMonth()+1}/${t.getDate()} ${toHM(t.getHours()*60+t.getMinutes())}（${f.source}・${f.count}件／${f.message}）`); }
+  remind();
+}
+function remind() {
+  const box = $('#remind');
+  const now = new Date(), today = localDate(now), nowM = now.getHours() * 60 + now.getMinutes();
+  let due = null;
+  if (S.date === today && !S.preview && S.db && S.loaded) {
+    const last = S.day.lastImport ? new Date(S.day.lastImport.at) : null;
+    for (const t of S.cfg.refreshTimes || []) {
+      const tm = toMin(t); if (tm > nowM) continue;
+      const tDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Math.floor(tm / 60), tm % 60);
+      if (!last || last < tDate) due = t;
+    }
+  }
+  box.classList.toggle('on', !!due);
+  if (due) $('#remindTx').textContent = `${due} の取り込み時間です。RESERVA の予約一覧をコピーして取り込んでください。`;
+}
+setInterval(remind, 30000);
+
+// ---------- 描画 ----------
+function sessionOf(m) {
+  let best = 0, bd = Infinity;
+  S.cfg.sessions.forEach((s, i) => { const a = toMin(s.start), b = toMin(s.end); const d = m < a ? a - m : m >= b ? m - b + 1 : 0; if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+function lanes(items) {
+  items.sort((a, b) => a.s - b.s || a.e - b.e);
+  const ends = []; let cl = [], clEnd = -1;
+  const flush = () => { const n = Math.max(...cl.map((x) => x.lane)) + 1; cl.forEach((x) => (x.n = n)); cl = []; ends.length = 0; };
+  for (const it of items) {
+    if (cl.length && it.s >= clEnd) flush();
+    let l = ends.findIndex((e) => e <= it.s); if (l < 0) { l = ends.length; ends.push(it.e); } else ends[l] = it.e;
+    it.lane = l; cl.push(it); clEnd = Math.max(clEnd, it.e);
+  }
+  if (cl.length) flush();
+  return items;
+}
+function endDrag() { S.drag = null; S.dragId = null; document.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop')); if (S.pendingRender) { S.pendingRender = false; render(); } }
+function card(r) {
+  const pl = S.day.placements[r.id], staff = S.day.staffAssign[r.id] || [];
+  const c = el('div', { class: ['card', pl && pl.auto && 'auto', (r.cancelled || r.missing) && 'cx', S.sel === r.id && 'sel'].filter(Boolean).join(' '), draggable: 'true',
+    title: [`${r.start}${r.end ? '〜' + r.end : ''}`, r.name, r.menu, r.note].filter(Boolean).join('\n') },
+    el('div', { class: 'ct' },
+      r.memberNo ? el('span', { class: 'no' }, r.memberNo) : null,
+      r.web ? el('span', { class: 'web' }, 'web') : null,
+      pl && pl.auto ? el('span', { class: 'flag', title: 'クリックで確定', onclick: (e) => { e.stopPropagation(); confirmPl(r.id); } }, '仮') : null,
+      r.cancelled ? el('span', { class: 'flag red' }, 'キャンセル') : null,
+      r.missing ? el('span', { class: 'flag red', title: '前回の取り込みにはあったが、今回の一覧にはありません' }, '一覧から消えた') : null,
+      el('span', { class: 'tm' }, r.start)),
+    el('div', { class: 'nm' }, r.name || '（名前なし）'),
+    el('div', { class: 'mn' }, r.menu),
+    el('div', { class: 'cs' }, staff.map((n) => { const s = staffOf(n);
+      return el('span', { class: 'bd', style: `color:${s.color}`, title: `${n}（クリックで外す）`, onclick: (e) => { e.stopPropagation(); setStaff(r.id, staff.filter((x) => x !== n)); } }, s.short || n); })),
+    (r.source === 'manual' || r.missing) ? el('span', { class: 'del', title: '削除', onclick: (e) => { e.stopPropagation(); delRes(r); } }, '✕') : null);
+  c.addEventListener('dragstart', (e) => { S.drag = 'res'; S.dragId = r.id; e.dataTransfer.setData('text/plain', 'res:' + r.id); e.dataTransfer.effectAllowed = 'move'; });
+  c.addEventListener('dragend', endDrag);
+  c.addEventListener('dragover', (e) => { if (S.drag === 'staff') { e.preventDefault(); e.stopPropagation(); c.classList.add('drop'); } });
+  c.addEventListener('dragleave', () => c.classList.remove('drop'));
+  c.addEventListener('drop', (e) => { if (S.drag !== 'staff') return; e.preventDefault(); e.stopPropagation(); const n = S.dragId; endDrag(); if (!staff.includes(n)) setStaff(r.id, [...staff, n]); });
+  c.addEventListener('click', () => { S.sel = S.sel === r.id ? null : r.id; render(); });
+  return c;
+}
+function dropZone(node, room) {
+  node.addEventListener('dragover', (e) => { if (S.drag === 'res') { e.preventDefault(); node.classList.add('drop'); } });
+  node.addEventListener('dragleave', (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop'); });
+  node.addEventListener('drop', (e) => { if (S.drag !== 'res') return; e.preventDefault(); const id = S.dragId; endDrag(); place(id, room); });
+}
+function render() {
+  const cfg = S.cfg, d = S.day, slot = cfg.slotMinutes || 30, roomIds = new Set(cfg.rooms.map((x) => x.id));
+  const tray = [], cells = {};
+  for (const r of d.reservations) {
+    const pl = d.placements[r.id];
+    if (!pl || !roomIds.has(pl.room)) { tray.push(r); continue; }
+    const s = toMin(r.start), dur = r.end ? Math.max(toMin(r.end) - s, 0) : (cfg.defaultDuration || slot);
+    (cells[sessionOf(s) + '|' + pl.room] ||= []).push({ r, s, e: s + Math.max(dur, slot) });
+  }
+  const tb = $('#trayB'); tb.replaceChildren(); $('#trayN').textContent = tray.length;
+  if (!tray.length) {
+    tb.append(d.reservations.length ? el('div', { class: 'empty' }, 'すべて振り分け済みです')
+      : el('div', { class: 'empty' }, 'この日の予約はまだありません。',
+          el('div', {}, el('button', { class: 'pri', onclick: openImport }, '予約を取り込む'), el('button', { onclick: openAdd }, '手入力'),
+            !S.preview ? el('button', { onclick: startPreview }, '見本で使い方を見る') : null)));
+  }
+  tray.forEach((r) => tb.append(card(r)));
+
+  const ses = el('div', { class: 'sessions' });
+  cfg.sessions.forEach((sv, si) => {
+    const a = toMin(sv.start), b = toMin(sv.end), H = ((b - a) / slot) * SLOT_PX;
+    const head = el('div', { class: 'srow head' }, el('div', { class: 'tc' }, sv.label));
+    const body = el('div', { class: 'srow', style: `height:${H}px` });
+    const times = (right) => { const t = el('div', { class: 'tc' + (right ? ' r' : ''), style: `height:${H}px` });
+      for (let m = a; m < b; m += slot) t.append(el('div', { class: 'tl', style: `top:${((m - a) / slot) * SLOT_PX}px` }, toHM(m) + '-')); return t; };
+    body.append(times(false));
+    cfg.rooms.forEach((room, ri) => {
+      const h = el('div', { class: 'hc' + (S.sel ? ' tap' : '') }, el('b', {}, room.name), room.sub);
+      h.addEventListener('click', () => { if (S.sel) { const id = S.sel; S.sel = null; place(id, room.id); } });
+      head.append(h);
+      const col = el('div', { class: 'col' + (ri === cfg.rooms.length - 1 ? ' last' : '') });
+      dropZone(col, room.id);
+      for (const it of lanes(cells[si + '|' + room.id] || [])) {
+        const c = card(it.r), top = Math.max(0, ((it.s - a) / slot) * SLOT_PX), w = 100 / it.n;
+        const hh = Math.min(Math.max(((it.e - it.s) / slot) * SLOT_PX - 2, SLOT_PX - 2), H - top - 1);
+        c.style.cssText = `top:${top + 1}px;height:${hh}px;left:calc(${w * it.lane}% + 2px);width:calc(${w}% - 4px);right:auto`;
+        col.append(c);
+      }
+      body.append(col);
+    });
+    head.append(el('div', { class: 'tc' })); body.append(times(true));
+    ses.append(el('div', {}, head, body));
+  });
+
+  const panel = el('div', { class: 'staff' }, el('h3', {}, '担当者'));
+  const cnt = {}; Object.values(d.staffAssign).flat().forEach((n) => { if (n) cnt[n] = (cnt[n] || 0) + 1; });
+  cfg.staff.forEach((s) => {
+    const chip = el('span', { class: 'chip' + (S.sel ? ' tap' : ''), draggable: 'true', style: `color:${s.color}`, title: '予約カードへドラッグ' }, s.name, cnt[s.name] ? el('span', { class: 'n' }, cnt[s.name]) : null);
+    chip.addEventListener('dragstart', (e) => { S.drag = 'staff'; S.dragId = s.name; e.dataTransfer.setData('text/plain', 'staff:' + s.name); e.dataTransfer.effectAllowed = 'copy'; });
+    chip.addEventListener('dragend', endDrag);
+    chip.addEventListener('click', () => { if (!S.sel) return; const cur = d.staffAssign[S.sel] || []; setStaff(S.sel, cur.includes(s.name) ? cur.filter((x) => x !== s.name) : [...cur, s.name]); });
+    const note = el('input', { class: 'snote', value: d.staffNotes[s.name] || '', 'aria-label': s.name + 'のメモ', title: 'その日のメモ（休み・早など）' });
+    note.addEventListener('change', () => { d.staffNotes[s.name] = note.value.trim(); write({ staffNotes: { [s.name]: d.staffNotes[s.name] } }); });
+    panel.append(el('div', { class: 'sr' }, chip, note));
+  });
+  const memo = el('textarea', { class: 'memo', 'aria-label': '連絡メモ' }); memo.value = d.memo || '';
+  memo.addEventListener('change', () => { d.memo = memo.value; write({ memo: d.memo }); });
+  panel.append(el('div', { class: 'ml' }, 'メモ'), memo);
+  $('#board').replaceChildren(ses, panel);
+
+  const active = d.reservations.filter((r) => !r.cancelled && !r.missing).length;
+  const unplaced = tray.filter((r) => !r.cancelled && !r.missing).length;
+  $('#warn').textContent = unplaced ? `※未振り分けの予約が ${unplaced}件 あります` : '';
+  $('#fd').textContent = `${fmtDate(S.date, true)}　予約 ${active}件`;
+  $('#dateIn').value = S.date;
+  applyFit();
+}
+function applyFit() {
+  const sheet = $('#sheetBox'); sheet.style.zoom = '';
+  $('#fitBtn').textContent = S.fit ? '実寸で表示' : '画面に合わせる';
+  if (!S.fit) return;
+  const avail = $('#wrap').clientWidth - 32, w = sheet.offsetWidth;
+  if (w > avail) sheet.style.zoom = Math.max(avail / w, 0.45).toFixed(3);
+}
+const roFit = new ResizeObserver(() => applyFit()); roFit.observe($('#wrap'));
+
+// ---------- 見本 ----------
+function startPreview() {
+  S.preview = true; $('#preview').classList.add('on');
+  const rows = [['10:00','10:30','テスト タロウ','粉瘤','WEB'],['10:00','11:00','サンプル ハナコ','ピコレーザー 取り放題',''],['10:30','11:00','ヤマダ イチロウ','デルマトロン','WEB'],
+    ['10:30','11:30','スズキ ジロウ','しみ カウンセリング',''],['11:00','11:30','タナカ サクラ','HA','WEB'],['11:30','12:00','サトウ ミドリ','脱毛',''],['12:00','12:30','カトウ ケン','CP/EP','WEB'],
+    ['15:00','15:30','ハヤシ リン','ピアス','WEB'],['15:00','16:00','キムラ ユウ','CP/ION',''],['15:30','16:00','モリ ナナ','メソセラピー',''],['16:00','16:30','イケダ カイ','保険診療','WEB'],
+    ['17:00','17:30','ナカノ レン','IPL',''],['17:30','18:00','マツモト ハル','ハイドラ','WEB']];
+  S.day = emptyDay();
+  merge(rows.map(([s, e, n, m, w], i) => ({ id: 'S' + i, start: s, end: e, name: n, menu: m, memberNo: String(50100 + i * 37), note: '', web: !!w, cancelled: false })), 'RESERVA');
+  S.day.staffAssign = { S0: [S.cfg.staff[0]?.name].filter(Boolean), S5: [S.cfg.staff[1]?.name].filter(Boolean) };
+  S.day.placements.S10 = null;
+  render(); status();
+}
+$('#previewOff').onclick = () => { S.preview = false; $('#preview').classList.remove('on'); subscribeDay(); };
+
+// ---------- 取り込みダイアログ ----------
+function showParsed(rows, from) {
+  S.parsedRows = rows;
+  const r = normalizeRows(rows, S.date);
+  const cols = Object.entries(r.cols).map(([k, v]) => `${({id:'予約番号',end:'終了',datetime:'日時',start:'開始',kana:'カナ',name:'名前',menu:'メニュー',status:'状態',memberNo:'番号',route:'経路',note:'備考'})[k]}＝「${v}」`).join('、');
+  $('#impPv').textContent = rows.length
+    ? `${from}から ${rows.length}行を読み取りました。\n${fmtDate(S.date)} の予約：${r.list.length}件（別の日・時間なしで対象外：${r.skipped}行）\n読み取った列：${cols || 'なし'}`
+    : '予約の表を読み取れませんでした。見出しの行も含めてコピーしてください。';
+  $('#impOk').disabled = !r.list.length;
+}
+function openImport() { $('#pasteBox').value = ''; $('#csvIn').value = ''; S.parsedRows = null; $('#impPv').textContent = 'まだ読み取っていません'; $('#impOk').disabled = true; $('#impDlg').showModal(); $('#pasteBox').focus(); }
+$('#pasteBox').addEventListener('paste', (e) => {
+  const html = e.clipboardData && e.clipboardData.getData('text/html');
+  if (html && /<table/i.test(html)) { const rows = rowsFromHTML(html); if (rows.length) { setTimeout(() => showParsed(rows, '貼り付けた表'), 0); return; } }
+  setTimeout(() => showParsed(parseDelimited($('#pasteBox').value), '貼り付けた文字'), 0);
+});
+$('#pasteBox').addEventListener('input', (e) => { if (e.inputType !== 'insertFromPaste') showParsed(parseDelimited($('#pasteBox').value), '入力した文字'); });
+$('#csvIn').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const buf = await f.arrayBuffer(); let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('shift_jis').decode(buf); }
+  showParsed(parseDelimited(text.replace(/^﻿/, '')), 'CSVファイル');
+});
+$('#impDlg').addEventListener('close', () => {
+  if ($('#impDlg').returnValue !== 'ok' || !S.parsedRows) return;
+  const r = normalizeRows(S.parsedRows, S.date);
+  const res = merge(r.list, 'RESERVA');
+  if (res.error) return toast(res.error, 6000);
+  render(); status(); toast(`取り込みました（新規${res.added}件・一覧から消えた${res.missing}件）`);
+});
+$('#impBtn').onclick = openImport; $('#remindBtn').onclick = openImport;
+
+// ---------- 手入力 ----------
+function openAdd() { $('#addForm').reset(); $('#aRoom').replaceChildren(el('option', { value: '' }, '（未振り分け）'), ...S.cfg.rooms.map((r) => el('option', { value: r.id }, r.name))); $('#addDlg').showModal(); }
+$('#addBtn').onclick = openAdd;
+$('#addDlg').addEventListener('close', () => {
+  if ($('#addDlg').returnValue !== 'ok' || !$('#aStart').value) return;
+  const r = { id: 'M' + Date.now().toString(36), start: $('#aStart').value, end: $('#aEnd').value, name: $('#aName').value.trim(), menu: $('#aMenu').value.trim(),
+    memberNo: $('#aNo').value.trim(), note: '', web: $('#aWeb').checked, cancelled: false, source: 'manual', missing: false };
+  S.day.reservations.push(r); S.day.reservations.sort((a, b) => a.start.localeCompare(b.start));
+  const room = $('#aRoom').value; if (room) S.day.placements[r.id] = { room, auto: false };
+  render(); write({ reservations: S.day.reservations, placements: room ? { [r.id]: S.day.placements[r.id] } : {} });
+});
+
+// ---------- 設定 ----------
+$('#setBtn').onclick = () => {
+  const c = S.cfg;
+  $('#sStaff').value = c.staff.map((s) => [s.name, s.short, s.color].join(',')).join('\n');
+  $('#sTimes').value = (c.refreshTimes || []).join(', ');
+  $('#sSes').value = c.sessions.map((s) => [s.label, s.start, s.end].join(',')).join('\n');
+  $('#sRooms').value = c.rooms.map((r) => [r.id, r.name, r.sub].join(',')).join('\n');
+  $('#sRules').value = c.rules.map((r) => `${r.room}: ${r.keywords.join(',')}`).join('\n');
+  $('#sAuto').checked = !!c.autoAssign;
+  $('#setDlg').showModal();
+};
+$('#setDlg').addEventListener('close', async () => {
+  if ($('#setDlg').returnValue !== 'ok') return;
+  const lines = (t) => t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean), sp = (l) => l.split(/[,、，]/).map((x) => x.trim()), hm = (t) => /^\d{1,2}:\d{2}$/.test(t);
+  const staff = lines($('#sStaff').value).map((l, i) => { const [name, short, color] = sp(l); return { name, short: short || name.slice(0, 2), color: /^#[0-9a-fA-F]{3,6}$/.test(color || '') ? color : PALETTE[i % PALETTE.length] }; });
+  const rooms = lines($('#sRooms').value).map((l) => { const [id, name, ...sub] = sp(l); return { id, name: name || id, sub: sub.join(',') }; }).filter((r) => r.id);
+  const sessions = lines($('#sSes').value).map((l) => { const [label, start, end] = sp(l); return { label, start, end }; }).filter((s) => hm(s.start) && hm(s.end));
+  const rules = lines($('#sRules').value).map((l) => { const [room, kw = ''] = l.split(/[:：]/); return { room: room.trim(), keywords: sp(kw).filter(Boolean) }; }).filter((r) => r.room && r.keywords.length);
+  const refreshTimes = sp($('#sTimes').value).filter(hm).map((t) => t.padStart(5, '0'));
+  if (!rooms.length || !sessions.length) return toast('処置室と時間帯は1つ以上必要です');
+  S.cfg = { ...S.cfg, staff, rooms, sessions, rules, refreshTimes, autoAssign: $('#sAuto').checked };
+  render(); status();
+  if (S.db) { try { await S.db.doc('config/main').set(S.cfg); toast('設定を保存しました'); } catch { toast('設定を保存できませんでした', 4000); } }
+  else toast('この表示では設定は保存されません');
+});
+
+// ---------- 印刷用ファイル（A4横） ----------
+function printHTML() {
+  const clone = $('#sheet').cloneNode(true);
+  clone.querySelectorAll('.del').forEach((x) => x.remove());
+  clone.querySelectorAll('[draggable]').forEach((x) => x.removeAttribute('draggable'));
+  clone.querySelectorAll('.sel,.tap').forEach((x) => x.classList.remove('sel', 'tap'));
+  const live = $('#sheet').querySelectorAll('input.snote'), cl = clone.querySelectorAll('input.snote');
+  cl.forEach((inp, i) => { const s = document.createElement('span'); s.className = 'snote'; s.textContent = live[i].value; inp.replaceWith(s); });
+  const memo = clone.querySelector('textarea.memo'); if (memo) { const dv = document.createElement('div'); dv.className = 'memo'; dv.textContent = $('#sheet textarea.memo').value; memo.replaceWith(dv); }
+  const css = $('#sheetcss').textContent;
+  const fit = `(function(){var s=document.getElementById('sheet');var mm=96/25.4;function f(){s.style.zoom='';var z=Math.min((297-12)*mm/s.scrollWidth,(210-12)*mm/s.scrollHeight,1)*0.98;s.style.zoom=z.toFixed(3);}var go=function(){f();setTimeout(function(){window.print();},300);};(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(go);document.getElementById('pb').onclick=function(){f();window.print();};})();`;
+  return '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>振り分け表 ' + S.date + '</title>' +
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap">' +
+    '<style>' + css + '@page{size:A4 landscape;margin:6mm}body{margin:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}.card{cursor:default}.col{background-image:none}.flag:not(.red){display:none}.snote{border:none;display:inline-block;min-width:40px}.memo{border:none}' +
+    '#pb{position:fixed;top:10px;right:10px;font-size:16px;padding:8px 16px}@media print{#pb{display:none}}</style></head><body>' +
+    '<button id="pb">印刷する</button>' + clone.outerHTML.replace('id="sheet"', 'id="sheet" style="padding:0"') + '<script>' + fit + '<\/script></body></html>';
+}
+$('#printBtn').onclick = async () => {
+  const n = S.day.reservations.filter((r) => !S.day.placements[r.id] && !r.cancelled && !r.missing).length;
+  if (n && !(await ask('印刷用ファイル', `未振り分けの予約が ${n}件 あります。このまま作りますか？`, '作る'))) return;
+  S.sel = null; render();
+  const dl = await window.claude?.use?.('downloads');
+  if (!dl) return toast('この表示ではファイルを保存できません。Claude でこのページを開いてください', 5000);
+  try { await dl.save({ filename: `振り分け表_${S.date}.html`, data: printHTML() }); toast('保存しました。ファイルを開くと印刷の画面が出ます（用紙：A4・横）', 6000); }
+  catch (e) { if (e && e.code !== 'declined') toast('ファイルを保存できませんでした', 4000); }
+};
+
+// ---------- 日付・表示 ----------
+function setDate(d) { if (S.preview) { S.preview = false; $('#preview').classList.remove('on'); } S.date = d; S.sel = null; subscribeDay(); }
+$('#prev').onclick = () => setDate(shift(S.date, -1));
+$('#next').onclick = () => setDate(shift(S.date, 1));
+$('#today').onclick = () => setDate(localDate(new Date()));
+$('#dateIn').onchange = (e) => e.target.value && setDate(e.target.value);
+$('#fitBtn').onclick = () => { S.fit = !S.fit; applyFit(); };
+const tray = $('#tray');
+tray.addEventListener('dragover', (e) => { if (S.drag === 'res') { e.preventDefault(); tray.classList.add('drop'); } });
+tray.addEventListener('dragleave', (e) => { if (!tray.contains(e.relatedTarget)) tray.classList.remove('drop'); });
+tray.addEventListener('drop', (e) => { if (S.drag !== 'res') return; e.preventDefault(); const id = S.dragId; endDrag(); place(id, null); });
+$('#trayH').addEventListener('click', () => { if (S.sel) { const id = S.sel; S.sel = null; place(id, null); } });
+
+// ---------- 開始 ----------
+render(); status();
+(async () => {
+  const db = window.claude?.use ? await window.claude.use('db') : null;
+  S.db = db;
+  if (!db) { status(); startPreview(); return; }
+  db.doc('config/main').onSnapshot((snap) => {
+    if (snap.exists) { S.cfg = { ...structuredClone(DEFAULT_CFG), ...structuredClone(snap.data()) }; if (S.drag) S.pendingRender = true; else render(); status(); }
+  }, () => {});
+  subscribeDay();
+})();
+}
+</script>
+</body>
+</html>
